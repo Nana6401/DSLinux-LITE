@@ -6,7 +6,7 @@ This port of linux was created thanks to nugget-linux and dslinux source code . 
 For now no package manager but i am working on one easy to control.
 
 HOW TO INSTALL :
-1) Extract the latest zip
+1) download the latest nds
 2) Copy the nds file to the root of your r4 sd card
 3) launch it on your ds
 
