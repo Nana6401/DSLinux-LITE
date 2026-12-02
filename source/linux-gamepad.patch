@@ -1,0 +1,186 @@
+diff --git a/arch/arm/mach-nds/nds-tty.c b/arch/arm/mach-nds/nds-tty.c
+index 3b95e80..46f2c37 100644
+--- a/arch/arm/mach-nds/nds-tty.c
++++ b/arch/arm/mach-nds/nds-tty.c
+@@ -3,6 +3,7 @@
+ #include <linux/console.h>
+ #include <linux/array_size.h>
+ #include <linux/init.h>
++#include <linux/input.h>
+ #include <linux/io.h>
+ #include <linux/jiffies.h>
+ #include <linux/string.h>
+@@ -24,6 +25,8 @@
+ #define NDS_R BIT(8)
+ #define NDS_L BIT(9)
+ #define NDS_KEYS 0x03ff
++#define NDS_X BIT(10)
++#define NDS_Y BIT(11)
+ #define KEY_ROW 10
+ 
+ static const char * const pages[] = {
+@@ -34,7 +37,18 @@ static const char * const pages[] = {
+ static struct tty_driver *nds_tty_driver;
+ static struct tty_port nds_tty_port;
+ static int page, selected;
+-static u16 last_keys, chord_used;
++static u16 last_keys, chord_used, extra_keys;
++static bool terminal_active;
++static struct input_dev *nds_gamepad;
++static const struct {
++	u16 mask;
++	unsigned int code;
++} gamepad_buttons[] = {
++	{ NDS_A, BTN_EAST }, { NDS_B, BTN_SOUTH },
++	{ NDS_X, BTN_NORTH }, { NDS_Y, BTN_WEST },
++	{ NDS_L, BTN_TL }, { NDS_R, BTN_TR },
++	{ NDS_SELECT, BTN_SELECT }, { NDS_START, BTN_START },
++};
+ 
+ static void nds_poll_keys(struct work_struct *work);
+ static DECLARE_DELAYED_WORK(nds_key_work, nds_poll_keys);
+@@ -68,7 +82,9 @@ static unsigned int nds_tty_write_room(struct tty_struct *tty)
+ 
+ static int nds_port_activate(struct tty_port *port, struct tty_struct *tty)
+ {
++	cancel_delayed_work_sync(&nds_key_work);
+ 	last_keys = ~readw_relaxed(NDS_KEYINPUT) & NDS_KEYS;
++	terminal_active = true;
+ 	chord_used = 0;
+ 	nds_console_show_key(pages[page][selected]);
+ 	nds_touch_keyboard_init();
+@@ -79,6 +95,8 @@ static int nds_port_activate(struct tty_port *port, struct tty_struct *tty)
+ static void nds_port_shutdown(struct tty_port *port)
+ {
+ 	cancel_delayed_work_sync(&nds_key_work);
++	terminal_active = false;
++	schedule_delayed_work(&nds_key_work, 1);
+ }
+ 
+ static const struct tty_port_operations nds_port_ops = {
+@@ -108,9 +126,24 @@ static struct console nds_tty_console = {
+ 	.index = 0,
+ };
+ 
+-static void nds_poll_keys(struct work_struct *work)
++static void nds_report_gamepad(u16 keys)
++{
++	unsigned int i;
++
++	if (!nds_gamepad)
++		return;
++	for (i = 0; i < ARRAY_SIZE(gamepad_buttons); i++)
++		input_report_key(nds_gamepad, gamepad_buttons[i].code,
++				 keys & gamepad_buttons[i].mask);
++	input_report_abs(nds_gamepad, ABS_HAT0X,
++			 !!(keys & NDS_RIGHT) - !!(keys & NDS_LEFT));
++	input_report_abs(nds_gamepad, ABS_HAT0Y,
++			 !!(keys & NDS_DOWN) - !!(keys & NDS_UP));
++	input_sync(nds_gamepad);
++}
++
++static void nds_poll_terminal(u16 keys, unsigned char touch)
+ {
+-	const u16 keys = ~readw_relaxed(NDS_KEYINPUT) & NDS_KEYS;
+ 	const u16 pressed = keys & ~last_keys;
+ 	const u16 released = last_keys & ~keys;
+ 	const u16 shoulders = keys & (NDS_L | NDS_R);
+@@ -172,13 +205,47 @@ static void nds_poll_keys(struct work_struct *work)
+ 			ch = pages[page][selected];
+ 	}
+ 
+-	if (!ch)
+-		ch = nds_touch_keyboard_poll();
+-	if (ch && tty_insert_flip_char(&nds_tty_port, ch, TTY_NORMAL))
++	if (ch)
++		tty_insert_flip_char(&nds_tty_port, ch, TTY_NORMAL);
++	if (touch)
++		tty_insert_flip_char(&nds_tty_port, touch, TTY_NORMAL);
++	if (ch || touch)
+ 		tty_flip_buffer_push(&nds_tty_port);
++}
++
++static void nds_poll_keys(struct work_struct *work)
++{
++	u16 keys = ~readw_relaxed(NDS_KEYINPUT) & NDS_KEYS;
++	unsigned char touch =
++		nds_touch_keyboard_poll(terminal_active, &extra_keys);
++
++	nds_report_gamepad(keys | (extra_keys << 10));
++	if (terminal_active)
++		nds_poll_terminal(keys, touch);
+ 	schedule_delayed_work(&nds_key_work, max(1UL, msecs_to_jiffies(20)));
+ }
+ 
++static void __init nds_gamepad_init(void)
++{
++	struct input_dev *pad = input_allocate_device();
++	unsigned int i;
++
++	if (!pad)
++		return;
++	pad->name = "Nintendo DS Gamepad";
++	pad->phys = "nds/input0";
++	pad->id.bustype = BUS_HOST;
++	for (i = 0; i < ARRAY_SIZE(gamepad_buttons); i++)
++		input_set_capability(pad, EV_KEY, gamepad_buttons[i].code);
++	input_set_abs_params(pad, ABS_HAT0X, -1, 1, 0, 0);
++	input_set_abs_params(pad, ABS_HAT0Y, -1, 1, 0, 0);
++	if (input_register_device(pad)) {
++		input_free_device(pad);
++		return;
++	}
++	nds_gamepad = pad;
++}
++
+ static int __init nds_tty_init(void)
+ {
+ 	struct tty_driver *driver;
+@@ -206,6 +273,9 @@ static int __init nds_tty_init(void)
+ 	}
+ 
+ 	nds_tty_driver = driver;
++	nds_gamepad_init();
++	writew_relaxed(0xc000, (void __iomem *)0x04000184);
++	schedule_delayed_work(&nds_key_work, 1);
+ 	add_preferred_console("ttyds", 0, NULL);
+ 	register_console(&nds_tty_console);
+ 	return 0;
+diff --git a/arch/arm/mach-nds/touch-keyboard.c b/arch/arm/mach-nds/touch-keyboard.c
+index 2e65aae..91b24ba 100644
+--- a/arch/arm/mach-nds/touch-keyboard.c
++++ b/arch/arm/mach-nds/touch-keyboard.c
+@@ -149,7 +149,7 @@ void nds_touch_keyboard_init(void)
+ 	writew_relaxed(0xc000, FIFO_CONTROL);
+ }
+ 
+-unsigned char nds_touch_keyboard_poll(void)
++unsigned char nds_touch_keyboard_poll(bool active, u16 *extra_keys)
+ {
+ 	while (!(readw_relaxed(FIFO_CONTROL) & BIT(8))) {
+ 		u32 message = readl_relaxed(FIFO_READ);
+@@ -159,6 +159,9 @@ unsigned char nds_touch_keyboard_poll(void)
+ 
+ 		if ((message & 0xff000000U) != TOUCH_MSG)
+ 			continue;
++		*extra_keys = (message >> 17) & 3;
++		if (!active)
++			continue;
+ 		if (!(message & TOUCH_DOWN)) {
+ 			was_down = false;
+ 			continue;
+diff --git a/arch/arm/mach-nds/touch-keyboard.h b/arch/arm/mach-nds/touch-keyboard.h
+index 60f1847..7adda49 100644
+--- a/arch/arm/mach-nds/touch-keyboard.h
++++ b/arch/arm/mach-nds/touch-keyboard.h
+@@ -2,7 +2,9 @@
+ #ifndef __ARM_NDS_TOUCH_KEYBOARD_H
+ #define __ARM_NDS_TOUCH_KEYBOARD_H
+ 
++#include <linux/types.h>
++
+ void nds_touch_keyboard_init(void);
+-unsigned char nds_touch_keyboard_poll(void);
++unsigned char nds_touch_keyboard_poll(bool active, u16 *extra_keys);
+ 
+ #endif

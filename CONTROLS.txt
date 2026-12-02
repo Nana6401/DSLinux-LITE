@@ -1,6 +1,6 @@
-DSLinux 1.0.0 — DS terminal controls
+DSLinux 1.1.0 — DS terminal controls
 
-Boot dslinux-1.0.0.nds from your homebrew launcher. The top screen shows the shell and the currently selected character after “key:”. The shell prompt is ds#.
+Boot DSLinux-LITE-1.1.0.nds from your homebrew launcher. The top screen shows the shell and the currently selected character after “key:”. The shell prompt is ds#.
 
 Touch keyboard
 --------------
@@ -19,7 +19,7 @@ Select          Insert a space.
 Start           Submit the line (Enter).
 L               Tap and release to switch to the previous character page.
 R               Tap and release to switch to the next character page.
-X / Y           Unassigned.
+X / Y           Gamepad buttons.
 Touchscreen     Bottom-screen QWERTY keyboard.
 Power / volume  Hardware controls.
 
@@ -32,6 +32,11 @@ R + A          Tab, insert a tab character.
 R + B          Ctrl+U, erase the current input line.
 R + Start      Ctrl+W, erase the preceding word.
 If both shoulders are held, L has priority for a combination.
+
+Linux gamepad
+-------------
+The D-pad and all physical buttons are available via /dev/input/event0
+and /dev/input/js0. D-pad directions are reported as a two-axis hat.
 
 Character pages
 ---------------

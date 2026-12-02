@@ -1,12 +1,13 @@
-DSLinux 1.0.0 source and rebuild information
+DSLinux-LITE 1.1.0 source and rebuild information
 =============================================
 
 The kernel is based on Mackerel Linux 7.3.5 at commit
 4fa7985a3433f5815a558b7a099d6498aa5cef9b.
 Clone https://github.com/crmaykish/mackerel-linux and check out the commit
-above, or extract the release ZIP's source/linux-source.tar.gz on Linux.
+above. The 1.0.0 complete archive also contains this upstream snapshot.
 From the kernel source root, apply
-source/linux-ds.patch, then source/linux-touch.patch with git apply.
+source/linux-ds.patch, source/linux-touch.patch, source/linux-display.patch,
+and source/linux-gamepad.patch in that order with git apply.
 Copy kernel/nds.config to your build directory as .config. Change
 CONFIG_INITRAMFS_SOURCE to the absolute path to linux/rootfs.cpio.
 Run make ARCH=arm LLVM=1 O=<build-directory> olddefconfig followed by
@@ -15,22 +16,36 @@ The tested kernel used Clang and LLD 20.1.8.
 
 Copy the resulting arch/arm/boot/Image and
 arch/arm/boot/dts/nintendo/nintendo-ds.dtb next to the files in
-source/loader. Run sh make-nds.sh there with clang, ld.lld,
-llvm-objcopy and ndstool 2.3.1 on PATH. The script's historical output
-name is dslinux-7.3.5-mono.nds. Rename it to dslinux-1.0.0.nds.
+source/loader. Download FatFs R0.15 from
+https://elm-chan.org/fsw/ff/arc/ff15.zip and extract it.
+FatFs archive SHA-256: e0d76654d877e6c74be5ea3c395808794d495169514e98cbf6046168b8f4f070
+Set FATFS_SOURCE to the absolute path to the archive's source directory.
+Run sh make-nds.sh in source/loader with Zig, Python 3 and ndstool on PATH.
+The tested loader used Zig 0.14.0-dev.2456+a68119f8f and ndstool 2.3.1.
 
-The release ZIP's linux/rootfs.cpio preserves the exact embedded runtime tree,
-including symlinks, permissions and device nodes. Use Linux to
-extract it. If changing userspace, rebuild its initramfs with those
-attributes intact. The initramfs.list manifest uses paths relative to\nits build working directory. Supply the rebuilt init and busybox binaries\nalongside profile, and use the Linux kernel's usr/gen_init_cpio tool to\nturn that manifest into an archive. The supervisor uses the linker script and
+The initramfs.list manifest uses paths relative to
+its build working directory. Supply the rebuilt init and busybox binaries
+alongside profile, and use the Linux kernel's usr/gen_init_cpio tool to
+turn that manifest into an archive. The supervisor uses the linker script and
 mkflat.py in source/userspace. BusyBox snapshot
 9c79b6b1c7fea130d4bbff20d574b3496a1d9322 uses the included ash patch
 and busybox.config with make allnoconfig and KCONFIG_ALLCONFIG.
 Use an ARM Linux soft-float musl cross-compiler and ARMv5TE ARM mode.
 Replace musl's ARM __set_thread_area implementation with the included
 nds-thread-area.c shim. Link static PIE with stack size 32768 and
-maximum page size 4096. The packaged rootfs is available for kernel
-and loader rebuilds without rebuilding userspace.
+maximum page size 4096. For an unchanged BusyBox binary, reuse /bin/busybox from the 1.0.0
+rootfs archive. Rebuild init for 1.1.0 using these commands from
+source/userspace, with Clang and LLVM on PATH:
+
+  clang --target=arm-none-eabi -mcpu=arm946e-s -marm -Os -fPIE -ffreestanding -fno-builtin -fno-unwind-tables -fno-asynchronous-unwind-tables -c supervisor.c -o supervisor.o
+  ld.lld --no-undefined -T init.ld supervisor.o -o supervisor.elf
+  llvm-objcopy -O binary --only-section=.text supervisor.elf supervisor.text
+  python3 mkflat.py supervisor.text init
+  /path/to/kernel/build/usr/gen_init_cpio initramfs.list > rootfs.cpio
+
+Run those commands after placing the BusyBox binary in that same directory.
+Build usr/gen_init_cpio with the kernel's host compiler if needed.
+The SD directory template is in source/loader/layout.def.
 
 Upstream sources and license notices are available at these locations:
   Linux: https://github.com/crmaykish/mackerel-linux
@@ -38,7 +53,6 @@ Upstream sources and license notices are available at these locations:
   musl 1.2.2: https://musl.libc.org/releases/musl-1.2.2.tar.gz
   ndstool 2.3.1: https://github.com/devkitPro/ndstool/tree/v2.3.1
 
-The release ZIP also includes upstream source archives, with
-Linux COPYING and LICENSES, BusyBox LICENSE, musl COPYRIGHT, and
-ndstool COPYING. The DS port builds on the DSLinux project.
+Upstream license files include Linux COPYING and LICENSES, BusyBox LICENSE,
+musl COPYRIGHT, and ndstool COPYING. The FatFs license is in source/loader/fatfs. The DS port builds on the DSLinux project.
 The original DSLinux mirror is https://github.com/ipwndev/DSLinux.

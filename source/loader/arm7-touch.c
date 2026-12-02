@@ -95,6 +95,8 @@ void touch_main(void)
 
 		while (VCOUNT < 192)
 			;
+		/* EXTKEYIN bits 0/1 carry active-low X/Y, which ARM9 cannot read. */
+		message |= ((~EXT_KEYS) & 3u) << 17;
 		if (!(EXT_KEYS & 0x40)) {
 			unsigned x = touch_adc(0xd0);
 			unsigned y = touch_adc(0x90);

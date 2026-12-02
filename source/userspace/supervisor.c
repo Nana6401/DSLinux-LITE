@@ -57,11 +57,12 @@ void _start(void)
 	argv[0] = "-ash";
 	argv[1] = "-i";
 	argv[2] = 0;
-	env[0] = "HOME=/";
+	env[0] = "HOME=/home/ds";
 	env[1] = "PATH=/bin";
 	env[2] = "TERM=dumb";
 	env[3] = "PS1=ds# ";
 	env[4] = 0;
+	call3(12, (long)"/home/ds", 0, 0); /* chdir */
 	for (;;) {
 		pid = start_shell("/bin/ash", argv, env);
 		if (pid > 0) {

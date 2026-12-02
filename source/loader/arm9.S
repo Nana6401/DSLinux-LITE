@@ -41,7 +41,17 @@ _start:
     orr r2, r2, #0x40000
     mcr p15, 0, r2, c1, c0, 0
 
-    @ A white stripe identifies the loader. Linux draws its own pattern.
+    ldr sp, =0x023f0000
+    mov r0, sp
+    add r2, r0, #0x1000
+    mov r3, #0
+5:  str r3, [r0], #4
+    cmp r0, r2
+    bne 5b
+    bl sd_prepare
+    mov r1, #0x04000000
+
+    @ Initialize the main screen to black for the kernel console.
     add r2, r1, #0x300
     ldrh r3, [r2, #4]
     orr r3, r3, #0x8000           @ Route the main engine to the top LCD.
@@ -55,12 +65,6 @@ _start:
 3:  str r4, [r2], #4
     cmp r2, r3
     bne 3b
-    mov r2, #0x06800000
-    add r3, r2, #0x1000           @ First eight scanlines.
-    ldr r4, =0x7fff7fff
-4:  str r4, [r2], #4
-    cmp r2, r3
-    bne 4b
     mov r2, #0x20000
     str r2, [r1]
 
@@ -73,7 +77,20 @@ _start:
 
 .org 0x1000
 device_tree:
-    .incbin "nintendo-ds.dtb"
+    .space 0x1000
+.org 0x2000
+sd_prepare:
+    .space 0x4000
+.org 0x6000
+    .word 0xbf8da5ed
+    .asciz " Chishm"
+    .byte 1, 13, 0, 13
+    .asciz "Default (No interface)"
+.org 0x6040
+    .word 0x02006000, 0x02006080
+    .word 0, 0, 0, 0, 0, 0
+    .ascii "DLDI"
+    .word 0, 0, 0, 0, 0, 0, 0
 .org 0x8000
 kernel_image:
-    .incbin "Image"
+
