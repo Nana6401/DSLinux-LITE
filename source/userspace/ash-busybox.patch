@@ -1,0 +1,61 @@
+diff --git a/shell/Config.src b/shell/Config.src
+index 5b3fe08..a372714 100644
+--- a/shell/Config.src
++++ b/shell/Config.src
+@@ -15,7 +15,6 @@ choice
+ 
+ # note: cannot use "select ASH" here, it breaks "make allnoconfig"
+ config SH_IS_ASH
+-	depends on !NOMMU
+ 	bool "ash"
+ 	select SHELL_ASH
+ 	help
+diff --git a/shell/ash.c b/shell/ash.c
+index 9afeaed..53278c9 100644
+--- a/shell/ash.c
++++ b/shell/ash.c
+@@ -17,12 +17,10 @@
+  */
+ //config:config SHELL_ASH
+ //config:	bool #hidden option
+-//config:	depends on !NOMMU
+ //config:
+ //config:config ASH
+ //config:	bool "ash (80 kb)"
+ //config:	default y
+-//config:	depends on !NOMMU
+ //config:	select SHELL_ASH
+ //config:	help
+ //config:	The most complete and most pedantically correct shell included with
+@@ -31,9 +29,7 @@
+ //config:	(written by Kenneth Almquist) from NetBSD.
+ //config:
+ //config:# ash options
+-//config:# note: Don't remove !NOMMU part in the next line; it would break
+-//config:# menuconfig's indenting.
+-//config:if !NOMMU && (SHELL_ASH || ASH || SH_IS_ASH || BASH_IS_ASH)
++//config:if SHELL_ASH || ASH || SH_IS_ASH || BASH_IS_ASH
+ //config:
+ //config:config ASH_OPTIMIZE_FOR_SIZE
+ //config:	bool "Optimize for size instead of speed"
+@@ -326,10 +322,6 @@ typedef long arith_t;
+ # define unlikely(cond) (cond)
+ #endif
+ 
+-#if !BB_MMU
+-# error "Do not even bother, ash will not run on NOMMU machine"
+-#endif
+-
+ /* ============ Hash table sizes. Configurable. */
+ 
+ #define VTABSIZE 39
+@@ -5675,6 +5667,9 @@ forkshell(struct job *jp, union node *n, int mode)
+ 	int pid;
+ 
+ 	TRACE(("forkshell(%%%d, %p, %d) called\n", jobno(jp), n, mode));
++#if !BB_MMU
++	ash_msg_and_raise_error("operation requires fork on this build");
++#endif
+ 	pid = fork();
+ 	if (pid == 0) {
+ 		CLEAR_RANDOM_T(&random_gen); /* or else $RANDOM repeats in child */

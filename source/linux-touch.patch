@@ -1,0 +1,241 @@
+diff --git a/arch/arm/mach-nds/Makefile b/arch/arm/mach-nds/Makefile
+index c508dc2..62d8419 100644
+--- a/arch/arm/mach-nds/Makefile
++++ b/arch/arm/mach-nds/Makefile
+@@ -1,2 +1,2 @@
+ # SPDX-License-Identifier: GPL-2.0-only
+-obj-y += board.o boot-console.o irq-timer.o nds-tty.o
++obj-y += board.o boot-console.o irq-timer.o nds-tty.o touch-keyboard.o
+diff --git a/arch/arm/mach-nds/nds-tty.c b/arch/arm/mach-nds/nds-tty.c
+index 49d42f8..3b95e80 100644
+--- a/arch/arm/mach-nds/nds-tty.c
++++ b/arch/arm/mach-nds/nds-tty.c
+@@ -10,6 +10,7 @@
+ #include <linux/tty_flip.h>
+ #include <linux/workqueue.h>
+ #include "boot-display.h"
++#include "touch-keyboard.h"
+ 
+ #define NDS_KEYINPUT ((void __iomem *)0x04000130)
+ #define NDS_A BIT(0)
+@@ -70,6 +71,7 @@ static int nds_port_activate(struct tty_port *port, struct tty_struct *tty)
+ 	last_keys = ~readw_relaxed(NDS_KEYINPUT) & NDS_KEYS;
+ 	chord_used = 0;
+ 	nds_console_show_key(pages[page][selected]);
++	nds_touch_keyboard_init();
+ 	schedule_delayed_work(&nds_key_work, 1);
+ 	return 0;
+ }
+@@ -170,6 +172,8 @@ static void nds_poll_keys(struct work_struct *work)
+ 			ch = pages[page][selected];
+ 	}
+ 
++	if (!ch)
++		ch = nds_touch_keyboard_poll();
+ 	if (ch && tty_insert_flip_char(&nds_tty_port, ch, TTY_NORMAL))
+ 		tty_flip_buffer_push(&nds_tty_port);
+ 	schedule_delayed_work(&nds_key_work, max(1UL, msecs_to_jiffies(20)));
+diff --git a/arch/arm/mach-nds/touch-keyboard.c b/arch/arm/mach-nds/touch-keyboard.c
+new file mode 100644
+index 0000000..2e65aae
+--- /dev/null
++++ b/arch/arm/mach-nds/touch-keyboard.c
+@@ -0,0 +1,184 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include <linux/bitops.h>
++#include <linux/font.h>
++#include <linux/io.h>
++#include "touch-keyboard.h"
++
++#define MMIO(address) ((void __iomem *)(address))
++#define SUB_PIXELS ((u16 __iomem *)0x06200000)
++#define SCREEN_W 256
++#define SCREEN_H 192
++#define LEFT 8
++#define TOP 22
++#define KEY_W 24
++#define KEY_H 32
++#define WHITE 0xffff
++#define BLACK 0x8000
++#define TOUCH_MSG 0xa7000000U
++#define TOUCH_DOWN BIT(16)
++#define FIFO_CONTROL MMIO(0x04000184)
++#define FIFO_READ MMIO(0x04100000)
++
++enum { TOGGLE_FN = 256, TOGGLE_SHIFT };
++
++static const char normal[4][11] = {
++	"1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm,./"
++};
++static const char special[4][11] = {
++	"1234567890", "!@#$%^&*()", "[]{}<>\\|`~", "_+=:;\"'?"
++};
++
++static bool fn_page, shift_active, was_down;
++
++static void put_pixel(unsigned x, unsigned y, u16 ink)
++{
++	writew_relaxed(ink, SUB_PIXELS + y * SCREEN_W + x);
++}
++
++static void label(unsigned x, unsigned y, const char *text, unsigned scale,
++		  u16 ink)
++{
++	const u8 *font = font_mini_4x6.data;
++
++	for (; *text; text++, x += 4 * scale) {
++		const u8 *glyph = font + (unsigned char)*text * 6;
++		unsigned row, col, dx, dy;
++
++		for (row = 0; row < 6; row++)
++			for (col = 0; col < 4; col++)
++				if (glyph[row] & (0x80 >> col))
++					for (dy = 0; dy < scale; dy++)
++						for (dx = 0; dx < scale; dx++)
++							put_pixel(x + col * scale + dx,
++								  y + row * scale + dy, ink);
++	}
++}
++
++static int key_at(unsigned row, unsigned col, const char **name)
++{
++	int ch;
++
++	*name = NULL;
++	if (row < 4) {
++		if (fn_page && row == 3 && col >= 8) {
++			*name = col == 8 ? "ESC" : "TAB";
++			return col == 8 ? 27 : '\t';
++		}
++		ch = fn_page ? special[row][col] : normal[row][col];
++		if (!fn_page && shift_active && ch >= 'a' && ch <= 'z')
++			ch -= 'a' - 'A';
++		return ch;
++	}
++
++	switch (col / 2) {
++	case 0:
++		*name = fn_page ? "ABC" : "Fn";
++		return TOGGLE_FN;
++	case 1:
++		*name = fn_page ? "^C" : "SHIFT";
++		return fn_page ? 3 : TOGGLE_SHIFT;
++	case 2:
++		*name = "SPACE";
++		return ' ';
++	case 3:
++		*name = fn_page ? "^D" : "DEL";
++		return fn_page ? 4 : 127;
++	default:
++		*name = "ENTER";
++		return '\n';
++	}
++}
++
++static void draw_keyboard(void)
++{
++	unsigned row, col, x, y;
++
++	for (y = 0; y < SCREEN_H; y++)
++		for (x = 0; x < SCREEN_W; x++)
++			put_pixel(x, y, BLACK);
++
++	label(LEFT + 2, 6, fn_page ? "Fn  SYMBOLS AND CONTROLS" :
++	      "DSLINUX  TOUCH KEYBOARD", 1, WHITE);
++
++	for (row = 0; row < 5; row++) {
++		unsigned span = row < 4 ? 1 : 2;
++		unsigned width = span * KEY_W - 2;
++
++		for (col = 0; col < 10; col += span) {
++			unsigned left = LEFT + col * KEY_W;
++			unsigned top = TOP + row * KEY_H;
++			const char *name;
++			int key = key_at(row, col, &name);
++			char single[] = { key, 0 };
++			unsigned len = 0, scale;
++			bool active = key == TOGGLE_SHIFT && shift_active;
++
++			if (!name)
++				name = single;
++			while (name[len])
++				len++;
++			scale = len * 8 + 4 <= width ? 2 : 1;
++			for (y = 0; y < KEY_H - 2; y++)
++				for (x = 0; x < width; x++)
++					if (active || x == 0 || x == width - 1 ||
++					    y == 0 || y == KEY_H - 3)
++						put_pixel(left + x, top + y, WHITE);
++			label(left + (width - len * 4 * scale) / 2,
++			      top + (KEY_H - 2 - 6 * scale) / 2,
++			      name, scale, active ? BLACK : WHITE);
++		}
++	}
++}
++
++void nds_touch_keyboard_init(void)
++{
++	u16 power = readw_relaxed(MMIO(0x04000304));
++
++	writew_relaxed(power | BIT(15) | BIT(9) | BIT(0), MMIO(0x04000304));
++	writeb_relaxed(0x84, MMIO(0x04000242)); /* VRAM C to sub BG. */
++	writew_relaxed(0x4084, MMIO(0x0400100e)); /* BG3, 256x256 direct color. */
++	writew_relaxed(0x100, MMIO(0x04001030));
++	writew_relaxed(0, MMIO(0x04001032));
++	writew_relaxed(0, MMIO(0x04001034));
++	writew_relaxed(0x100, MMIO(0x04001036));
++	writel_relaxed(0, MMIO(0x04001038));
++	writel_relaxed(0, MMIO(0x0400103c));
++	fn_page = shift_active = was_down = false;
++	draw_keyboard();
++	writel_relaxed(0x00010805, MMIO(0x04001000)); /* Mode 5, BG3. */
++	writew_relaxed(0xc000, FIFO_CONTROL);
++}
++
++unsigned char nds_touch_keyboard_poll(void)
++{
++	while (!(readw_relaxed(FIFO_CONTROL) & BIT(8))) {
++		u32 message = readl_relaxed(FIFO_READ);
++		unsigned int x, y;
++		const char *name;
++		int key;
++
++		if ((message & 0xff000000U) != TOUCH_MSG)
++			continue;
++		if (!(message & TOUCH_DOWN)) {
++			was_down = false;
++			continue;
++		}
++		if (was_down)
++			continue;
++		was_down = true;
++		x = message & 255;
++		y = (message >> 8) & 255;
++		if (x < LEFT || x >= LEFT + 10 * KEY_W ||
++		    y < TOP || y >= TOP + 5 * KEY_H)
++			continue;
++		key = key_at((y - TOP) / KEY_H, (x - LEFT) / KEY_W, &name);
++		if (key == TOGGLE_FN)
++			fn_page = !fn_page;
++		else if (key == TOGGLE_SHIFT)
++			shift_active = !shift_active;
++		else
++			return key;
++		draw_keyboard();
++	}
++	return 0;
++}
+diff --git a/arch/arm/mach-nds/touch-keyboard.h b/arch/arm/mach-nds/touch-keyboard.h
+new file mode 100644
+index 0000000..60f1847
+--- /dev/null
++++ b/arch/arm/mach-nds/touch-keyboard.h
+@@ -0,0 +1,8 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#ifndef __ARM_NDS_TOUCH_KEYBOARD_H
++#define __ARM_NDS_TOUCH_KEYBOARD_H
++
++void nds_touch_keyboard_init(void);
++unsigned char nds_touch_keyboard_poll(void);
++
++#endif

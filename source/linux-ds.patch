@@ -1,0 +1,994 @@
+diff --git a/arch/arm/Kconfig b/arch/arm/Kconfig
+index ffbc7f3..6db74e7 100644
+--- a/arch/arm/Kconfig
++++ b/arch/arm/Kconfig
+@@ -326,7 +326,7 @@ config MMU
+ 	  support by paged memory management. If unsure, say 'Y'.
+ 
+ config ARM_SINGLE_ARMV7M
+-	def_bool !MMU
++	def_bool !MMU && !ARCH_NDS
+ 	select ARM_NVIC
+ 	select CPU_V7M
+ 	select NO_IOPORT_MAP
+@@ -421,6 +421,8 @@ source "arch/arm/mach-mvebu/Kconfig"
+ 
+ source "arch/arm/mach-mxs/Kconfig"
+ 
++source "arch/arm/mach-nds/Kconfig"
++
+ source "arch/arm/mach-nomadik/Kconfig"
+ 
+ source "arch/arm/mach-npcm/Kconfig"
+diff --git a/arch/arm/Makefile b/arch/arm/Makefile
+index 573813e..4e38965 100644
+--- a/arch/arm/Makefile
++++ b/arch/arm/Makefile
+@@ -202,6 +202,7 @@ machine-$(CONFIG_ARCH_MEDIATEK)		+= mediatek
+ machine-$(CONFIG_ARCH_MILBEAUT)		+= milbeaut
+ machine-$(CONFIG_ARCH_MXS)		+= mxs
+ machine-$(CONFIG_ARCH_MSTARV7)		+= mstar
++machine-$(CONFIG_ARCH_NDS)		+= nds
+ machine-$(CONFIG_ARCH_NOMADIK)		+= nomadik
+ machine-$(CONFIG_ARCH_NPCM)		+= npcm
+ machine-$(CONFIG_ARCH_OMAP1)		+= omap1
+diff --git a/arch/arm/boot/dts/Makefile b/arch/arm/boot/dts/Makefile
+index 28fba53..b7f2cb8 100644
+--- a/arch/arm/boot/dts/Makefile
++++ b/arch/arm/boot/dts/Makefile
+@@ -20,6 +20,7 @@ subdir-y += marvell
+ subdir-y += mediatek
+ subdir-y += microchip
+ subdir-y += moxa
++subdir-y += nintendo
+ subdir-y += nspire
+ subdir-y += nuvoton
+ subdir-y += nvidia
+diff --git a/arch/arm/boot/dts/nintendo/Makefile b/arch/arm/boot/dts/nintendo/Makefile
+new file mode 100644
+index 0000000..cf681ed
+--- /dev/null
++++ b/arch/arm/boot/dts/nintendo/Makefile
+@@ -0,0 +1,2 @@
++# SPDX-License-Identifier: GPL-2.0-only
++dtb-$(CONFIG_ARCH_NDS) += nintendo-ds.dtb
+diff --git a/arch/arm/boot/dts/nintendo/nintendo-ds.dts b/arch/arm/boot/dts/nintendo/nintendo-ds.dts
+new file mode 100644
+index 0000000..4bb50b1
+--- /dev/null
++++ b/arch/arm/boot/dts/nintendo/nintendo-ds.dts
+@@ -0,0 +1,14 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/dts-v1/;
++
++/ {
++	model = "Nintendo DS";
++	compatible = "nintendo,ds";
++	#address-cells = <1>;
++	#size-cells = <1>;
++
++	memory@2000000 {
++		device_type = "memory";
++		reg = <0x02000000 0x00400000>;
++	};
++};
+diff --git a/arch/arm/configs/nds_defconfig b/arch/arm/configs/nds_defconfig
+new file mode 100644
+index 0000000..3439e2b
+--- /dev/null
++++ b/arch/arm/configs/nds_defconfig
+@@ -0,0 +1,18 @@
++CONFIG_EXPERT=y
++# CONFIG_MMU is not set
++CONFIG_ARCH_NDS=y
++CONFIG_SET_MEM_PARAM=y
++CONFIG_DRAM_BASE=0x02000000
++CONFIG_DRAM_SIZE=0x00400000
++CONFIG_FLASH_MEM_BASE=0x08000000
++CONFIG_FLASH_SIZE=0x02000000
++CONFIG_AEABI=y
++CONFIG_BINFMT_FLAT=y
++CONFIG_BINFMT_ELF_FDPIC=y
++CONFIG_DEVTMPFS=y
++CONFIG_PROC_FS=y
++CONFIG_PRINTK=y
++CONFIG_TTY=y
++CONFIG_BLK_DEV_INITRD=y
++# CONFIG_BLOCK is not set
++# CONFIG_NETWORK_FILESYSTEMS is not set
+diff --git a/arch/arm/kernel/entry-armv.S b/arch/arm/kernel/entry-armv.S
+index 2d2ea3c..6272dcd 100644
+--- a/arch/arm/kernel/entry-armv.S
++++ b/arch/arm/kernel/entry-armv.S
+@@ -412,7 +412,10 @@ ENDPROC(__fiq_abt)
+ 
+ 	.macro	kuser_cmpxchg_check
+ #if !defined(CONFIG_CPU_32v6K) && defined(CONFIG_KUSER_HELPERS)
+-#ifndef CONFIG_MMU
++#ifdef CONFIG_ARCH_NDS
++	cmp	r4, #0x1000			@ helpers are in the low ITCM page
++	bllo	kuser_cmpxchg64_fixup
++#elif !defined(CONFIG_MMU)
+ #warning "NPTL on non MMU needs fixing"
+ #else
+ 	@ Make sure our user space atomic helper is restarted
+@@ -718,7 +721,7 @@ __kuser_cmpxchg64:				@ 0xffff0f60
+ 
+ #elif !defined(CONFIG_SMP)
+ 
+-#ifdef CONFIG_MMU
++#if defined(CONFIG_MMU) || defined(CONFIG_ARCH_NDS)
+ 
+ 	/*
+ 	 * The only thing that can break atomicity in this cmpxchg64
+@@ -743,8 +746,13 @@ kuser_cmpxchg64_fixup:
+ 	@ sp = saved regs. r7 and r8 are clobbered.
+ 	@ 1b = first critical insn, 2b = last critical insn.
+ 	@ If r4 >= 1b and r4 <= 2b then saved pc_usr is set to 1b.
++#ifdef CONFIG_ARCH_NDS
++	mov	r7, #0x1000
++	sub	r7, r7, #(0x1000 - (0xf60 + (1b - __kuser_cmpxchg64)))
++#else
+ 	mov	r7, #0xffff0fff
+ 	sub	r7, r7, #(0xffff0fff - (0xffff0f60 + (1b - __kuser_cmpxchg64)))
++#endif
+ 	subs	r8, r4, r7
+ 	rsbscs	r8, r8, #(2b - 1b)
+ 	strcs	r7, [sp, #S_PC]
+@@ -777,7 +785,7 @@ __kuser_cmpxchg:				@ 0xffff0fc0
+ 
+ #if __LINUX_ARM_ARCH__ < 6
+ 
+-#ifdef CONFIG_MMU
++#if defined(CONFIG_MMU) || defined(CONFIG_ARCH_NDS)
+ 
+ 	/*
+ 	 * The only thing that can break atomicity in this cmpxchg
+@@ -801,8 +809,13 @@ kuser_cmpxchg32_fixup:
+ 	@ sp = saved regs. r7 and r8 are clobbered.
+ 	@ 1b = first critical insn, 2b = last critical insn.
+ 	@ If r4 >= 1b and r4 <= 2b then saved pc_usr is set to 1b.
++#ifdef CONFIG_ARCH_NDS
++	mov	r7, #0x1000
++	sub	r7, r7, #(0x1000 - (0xfc0 + (1b - __kuser_cmpxchg)))
++#else
+ 	mov	r7, #0xffff0fff
+ 	sub	r7, r7, #(0xffff0fff - (0xffff0fc0 + (1b - __kuser_cmpxchg)))
++#endif
+ 	subs	r8, r4, r7
+ 	rsbscs	r8, r8, #(2b - 1b)
+ 	strcs	r7, [sp, #S_PC]
+diff --git a/arch/arm/kernel/head-nommu.S b/arch/arm/kernel/head-nommu.S
+index f80bbfb..088fe47 100644
+--- a/arch/arm/kernel/head-nommu.S
++++ b/arch/arm/kernel/head-nommu.S
+@@ -20,6 +20,10 @@
+ #include <asm/v7m.h>
+ #include <asm/mpu.h>
+ 
++#ifdef CONFIG_ARCH_NDS
++#include "../mach-nds/boot-display.h"
++#endif
++
+ /*
+  * Kernel startup entry point.
+  * ---------------------------
+@@ -54,6 +58,9 @@ ENTRY(stext)
+ 	@ ensure svc mode and all interrupts masked
+ 	safe_svcmode_maskall r9
+ 						@ and irqs disabled
++#ifdef CONFIG_ARCH_NDS
++	nds_fb_mark 0
++#endif
+ #if defined(CONFIG_CPU_CP15)
+ 	mrc	p15, 0, r9, c0, c0		@ get processor id
+ #elif defined(CONFIG_CPU_V7M)
+@@ -65,6 +72,9 @@ ENTRY(stext)
+ 	bl	__lookup_processor_type		@ r5=procinfo r9=cpuid
+ 	movs	r10, r5				@ invalid processor (r5=0)?
+ 	beq	__error_p				@ yes, error 'p'
++#ifdef CONFIG_ARCH_NDS
++	nds_fb_mark 1
++#endif
+ 
+ #ifdef CONFIG_ARM_MPU
+ 	bl	__setup_mpu
+@@ -74,7 +84,11 @@ ENTRY(stext)
+ 	ldr	r12, [r10, #PROCINFO_INITFUNC]
+ 	add	r12, r12, r10
+ 	ret	r12
+-1:	ldr	lr, =__mmap_switched
++1:
++#ifdef CONFIG_ARCH_NDS
++	nds_fb_mark 2
++#endif
++	ldr	lr, =__mmap_switched
+ 	b	__after_proc_init
+ ENDPROC(stext)
+ 
+diff --git a/arch/arm/kernel/setup.c b/arch/arm/kernel/setup.c
+index 0bfd66c..07f4237 100644
+--- a/arch/arm/kernel/setup.c
++++ b/arch/arm/kernel/setup.c
+@@ -1093,11 +1093,18 @@ static struct notifier_block arm_restart_nb = {
+ 	.priority = 128,
+ };
+ 
++#ifdef CONFIG_ARCH_NDS
++#include "../mach-nds/boot-display.h"
++#endif
++
+ void __init setup_arch(char **cmdline_p)
+ {
+ 	const struct machine_desc *mdesc = NULL;
+ 	void *atags_vaddr = NULL;
+ 
++#ifdef CONFIG_ARCH_NDS
++	nds_fb_mark(3);
++#endif
+ 	if (__atags_pointer)
+ 		atags_vaddr = FDT_VIRT_BASE(__atags_pointer);
+ 
+@@ -1119,6 +1126,9 @@ void __init setup_arch(char **cmdline_p)
+ 		dump_machine_table();
+ 	}
+ 
++#ifdef CONFIG_ARCH_NDS
++	nds_fb_mark(4);
++#endif
+ 	machine_desc = mdesc;
+ 	machine_name = mdesc->name;
+ 	dump_stack_set_arch_desc("%s", mdesc->name);
+@@ -1155,6 +1165,10 @@ void __init setup_arch(char **cmdline_p)
+ 	early_ioremap_reset();
+ 
+ 	paging_init(mdesc);
++#ifdef CONFIG_ARCH_NDS
++	nds_fb_mark(5);
++	nds_boot_console_init();
++#endif
+ 	kasan_init();
+ 	request_standard_resources(mdesc);
+ 
+diff --git a/arch/arm/mach-nds/Kconfig b/arch/arm/mach-nds/Kconfig
+new file mode 100644
+index 0000000..79d9219
+--- /dev/null
++++ b/arch/arm/mach-nds/Kconfig
+@@ -0,0 +1,11 @@
++# SPDX-License-Identifier: GPL-2.0-only
++config ARCH_NDS
++	bool "Nintendo DS (experimental)"
++	depends on !MMU
++	select CPU_ARM946E
++	select FONT_SUPPORT
++	select NO_IOPORT_MAP
++	help
++	  Select the ARM946E-S CPU used by the Nintendo DS and DS Lite.
++	  This early port defines the board and memory layout. A DS loader,
++	  interrupt controller, timer and console are needed for boot.
+diff --git a/arch/arm/mach-nds/Makefile b/arch/arm/mach-nds/Makefile
+new file mode 100644
+index 0000000..c508dc2
+--- /dev/null
++++ b/arch/arm/mach-nds/Makefile
+@@ -0,0 +1,2 @@
++# SPDX-License-Identifier: GPL-2.0-only
++obj-y += board.o boot-console.o irq-timer.o nds-tty.o
+diff --git a/arch/arm/mach-nds/board.c b/arch/arm/mach-nds/board.c
+new file mode 100644
+index 0000000..91b5896
+--- /dev/null
++++ b/arch/arm/mach-nds/board.c
+@@ -0,0 +1,34 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include <linux/init.h>
++#include <linux/io.h>
++#include <linux/stddef.h>
++#include <asm/mach/arch.h>
++#include "boot-display.h"
++#include "irq-timer.h"
++
++void __init nds_fb_mark(unsigned int slot)
++{
++	unsigned int x, y;
++	u16 __iomem *fb = (u16 __iomem *)NDS_FB_BASE;
++
++	for (y = NDS_FB_MARK_Y; y < NDS_FB_MARK_Y + NDS_FB_MARK_H; y++)
++		for (x = NDS_FB_MARK_X(slot); x < NDS_FB_MARK_X(slot) + NDS_FB_MARK_W; x++)
++			writew(0x7fff, fb + y * (NDS_FB_PITCH / 2) + x);
++}
++
++static void __init nds_machine_init(void)
++{
++	nds_fb_mark(6);
++}
++
++static const char *const nds_dt_compat[] __initconst = {
++	"nintendo,ds",
++	NULL,
++};
++
++DT_MACHINE_START(NDS, "Nintendo DS")
++	.dt_compat = nds_dt_compat,
++	.init_irq = nds_irq_init,
++	.init_time = nds_timer_init,
++	.init_machine = nds_machine_init,
++MACHINE_END
+diff --git a/arch/arm/mach-nds/boot-console.c b/arch/arm/mach-nds/boot-console.c
+new file mode 100644
+index 0000000..48d9cee
+--- /dev/null
++++ b/arch/arm/mach-nds/boot-console.c
+@@ -0,0 +1,156 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include <linux/console.h>
++#include <linux/font.h>
++#include <linux/init.h>
++#include <linux/io.h>
++#include <linux/printk.h>
++#include <linux/string.h>
++#include <linux/spinlock.h>
++#include "boot-display.h"
++
++#define NDS_TEXT_X	8
++#define NDS_TEXT_Y	42
++#define NDS_COLS	30
++#define NDS_ROWS	11
++#define NDS_KEY_Y	174
++#define GLYPH_WIDTH	4
++#define GLYPH_HEIGHT	6
++#define SCALE		2
++
++static unsigned char screen[NDS_ROWS][NDS_COLS];
++static unsigned int row, column, escape_state;
++static DEFINE_RAW_SPINLOCK(nds_screen_lock);
++
++static void draw_text(unsigned int top, const unsigned char *line)
++{
++	const unsigned char *font = font_mini_4x6.data;
++	u8 __iomem *fb = (u8 __iomem *)NDS_FB_BASE;
++	unsigned int col, y, x;
++
++	for (col = 0; col < NDS_COLS; col++) {
++		unsigned char ch = line[col] ?: ' ';
++		const unsigned char *glyph = font + ch * GLYPH_HEIGHT;
++		u8 __iomem *cell = fb + NDS_FB_PITCH *
++			top +
++			2 * (NDS_TEXT_X + col * GLYPH_WIDTH * SCALE);
++
++		for (y = 0; y < GLYPH_HEIGHT; y++) {
++			u8 __iomem *scan = cell + y * NDS_FB_PITCH * SCALE;
++
++			for (x = 0; x < GLYPH_WIDTH; x++) {
++				u32 pixel = glyph[y] & (0x80 >> x) ? 0x7fff7fff : 0;
++
++				writel_relaxed(pixel, scan + 4 * x);
++				writel_relaxed(pixel, scan + NDS_FB_PITCH + 4 * x);
++			}
++		}
++	}
++}
++
++void nds_console_show_key(unsigned char key)
++{
++	unsigned char footer[NDS_COLS] = "key:a A:type B:del START:run";
++
++	footer[4] = key;
++	draw_text(NDS_KEY_Y, footer);
++}
++
++static void next_line(unsigned int *dirty_rows)
++{
++	column = 0;
++	if (row < NDS_ROWS - 1) {
++		row++;
++		return;
++	}
++
++	memmove(screen, (unsigned char *)screen + sizeof(screen[0]),
++		sizeof(screen) - sizeof(screen[0]));
++	memset(screen[row], 0, sizeof(screen[row]));
++	*dirty_rows = (1U << NDS_ROWS) - 1;
++}
++
++void nds_console_write(struct console *con, const char *text,
++			      unsigned int count)
++{
++	unsigned int dirty_rows = 0;
++	unsigned int line;
++	unsigned long flags;
++
++	raw_spin_lock_irqsave(&nds_screen_lock, flags);
++	while (count--) {
++		unsigned char ch = *text++;
++
++		if (ch == 27) {
++			escape_state = 1;
++			continue;
++		}
++		if (escape_state == 1) {
++			escape_state = ch == '[' ? 2 : 0;
++			continue;
++		}
++		if (escape_state == 2) {
++			if ((ch >= '0' && ch <= '9') || ch == ';')
++				continue;
++			escape_state = 0;
++			if (ch == 'H' || ch == 'f')
++				row = column = 0;
++			else if (ch == 'J') {
++				memset(screen, 0, sizeof(screen));
++				dirty_rows = (1U << NDS_ROWS) - 1;
++			}
++			continue;
++		}
++
++		if (ch == '\f') {
++			memset(screen, 0, sizeof(screen));
++			row = column = 0;
++			dirty_rows = (1U << NDS_ROWS) - 1;
++			continue;
++		}
++		if (ch == '\b') {
++			if (!column && row) {
++				row--;
++				column = NDS_COLS;
++			}
++			if (column)
++				column--;
++			continue;
++		}
++
++		if (ch == '\n') {
++			next_line(&dirty_rows);
++			continue;
++		}
++		if (ch == '\r') {
++			column = 0;
++			continue;
++		}
++		if (ch == '\t')
++			ch = ' ';
++		if (ch < ' ')
++			continue;
++		if (column == NDS_COLS)
++			next_line(&dirty_rows);
++		screen[row][column++] = ch;
++		dirty_rows |= 1U << row;
++	}
++
++	for (line = 0; line < NDS_ROWS; line++)
++		if (dirty_rows & (1U << line))
++			draw_text(NDS_TEXT_Y + line * GLYPH_HEIGHT * SCALE,
++				  screen[line]);
++	raw_spin_unlock_irqrestore(&nds_screen_lock, flags);
++}
++
++static struct console nds_console = {
++	.name = "ndsfb",
++	.write = nds_console_write,
++	.flags = CON_BOOT | CON_PRINTBUFFER | CON_ENABLED | CON_ANYTIME,
++	.index = -1,
++};
++
++void __init nds_boot_console_init(void)
++{
++	register_console(&nds_console);
++	pr_notice("DS framebuffer console ready\n");
++}
+diff --git a/arch/arm/mach-nds/boot-display.h b/arch/arm/mach-nds/boot-display.h
+new file mode 100644
+index 0000000..1639000
+--- /dev/null
++++ b/arch/arm/mach-nds/boot-display.h
+@@ -0,0 +1,36 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef __ARM_NDS_BOOT_DISPLAY_H
++#define __ARM_NDS_BOOT_DISPLAY_H
++
++/* The .nds loader scans out VRAM A and draws a stripe above these markers. */
++#define NDS_FB_BASE	0x06800000
++#define NDS_FB_PITCH	512
++#define NDS_FB_MARK_Y	24
++#define NDS_FB_MARK_X(n)	(16 + 34 * (n))
++#define NDS_FB_MARK_W	16
++#define NDS_FB_MARK_H	12
++
++#ifdef __ASSEMBLY__
++	.macro nds_fb_mark, slot
++	mov	r3, #NDS_FB_BASE
++	add	r3, r3, #(NDS_FB_PITCH * NDS_FB_MARK_Y)
++	add	r3, r3, #(2 * NDS_FB_MARK_X(\slot))
++	mvn	r4, #0
++	mov	r6, #NDS_FB_MARK_H
++.Lnds_fb_row\@:
++	.rept NDS_FB_MARK_W / 2
++	str	r4, [r3], #4
++	.endr
++	add	r3, r3, #(NDS_FB_PITCH - 2 * NDS_FB_MARK_W)
++	subs	r6, r6, #1
++	bne	.Lnds_fb_row\@
++	.endm
++#else
++void nds_fb_mark(unsigned int slot);
++struct console;
++void nds_boot_console_init(void);
++void nds_console_write(struct console *con, const char *text, unsigned int count);
++void nds_console_show_key(unsigned char key);
++#endif
++
++#endif
+\ No newline at end of file
+diff --git a/arch/arm/mach-nds/irq-timer.c b/arch/arm/mach-nds/irq-timer.c
+new file mode 100644
+index 0000000..273f2f3
+--- /dev/null
++++ b/arch/arm/mach-nds/irq-timer.c
+@@ -0,0 +1,172 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include <linux/bitops.h>
++#include <linux/clockchips.h>
++#include <linux/clocksource.h>
++#include <linux/interrupt.h>
++#include <linux/io.h>
++#include <linux/irq.h>
++#include <linux/irqdomain.h>
++#include <linux/panic.h>
++#include <linux/sched_clock.h>
++#include <asm/exception.h>
++#include "irq-timer.h"
++
++#define NDS_MMIO(addr)		((void __iomem *)(addr))
++#define NDS_IME			NDS_MMIO(0x04000208)
++#define NDS_IE			NDS_MMIO(0x04000210)
++#define NDS_IF			NDS_MMIO(0x04000214)
++#define NDS_TM_DATA(n)		NDS_MMIO(0x04000100 + 4 * (n))
++#define NDS_TM_CTRL(n)		NDS_MMIO(0x04000102 + 4 * (n))
++#define NDS_IRQS		32
++#define NDS_IRQ_TIMER0		3
++#define NDS_TM_DIV64		1
++#define NDS_TM_CASCADE		BIT(2)
++#define NDS_TM_IRQ		BIT(6)
++#define NDS_TM_ENABLE		BIT(7)
++#define NDS_TIMER_HZ		523656U /* 33.513982 MHz divided by 64 */
++
++static struct irq_domain *nds_irq_domain;
++
++static void nds_irq_ack(struct irq_data *data)
++{
++	writel_relaxed(BIT(data->hwirq), NDS_IF);
++}
++
++static void nds_irq_mask(struct irq_data *data)
++{
++	writel_relaxed(readl_relaxed(NDS_IE) & ~BIT(data->hwirq), NDS_IE);
++}
++
++static void nds_irq_unmask(struct irq_data *data)
++{
++	writel_relaxed(readl_relaxed(NDS_IE) | BIT(data->hwirq), NDS_IE);
++}
++
++static struct irq_chip nds_irq_chip = {
++	.name = "NDS",
++	.irq_ack = nds_irq_ack,
++	.irq_mask = nds_irq_mask,
++	.irq_unmask = nds_irq_unmask,
++};
++
++static int nds_irq_map(struct irq_domain *domain, unsigned int irq,
++		       irq_hw_number_t hwirq)
++{
++	irq_set_chip_and_handler(irq, &nds_irq_chip, handle_edge_irq);
++	irq_set_noprobe(irq);
++	return 0;
++}
++
++static const struct irq_domain_ops nds_irq_ops = {
++	.map = nds_irq_map,
++};
++
++static void __exception_irq_entry nds_handle_irq(struct pt_regs *regs)
++{
++	u32 pending;
++
++	while ((pending = readl_relaxed(NDS_IF) & readl_relaxed(NDS_IE))) {
++		unsigned int hwirq = __ffs(pending);
++
++		if (generic_handle_domain_irq(nds_irq_domain, hwirq))
++			writel_relaxed(BIT(hwirq), NDS_IF);
++	}
++}
++
++void __init nds_irq_init(void)
++{
++	writel_relaxed(0, NDS_IME);
++	writel_relaxed(0, NDS_IE);
++	writel_relaxed(~0U, NDS_IF);
++	nds_irq_domain = irq_domain_create_linear(NULL, NDS_IRQS,
++						  &nds_irq_ops, NULL);
++	if (!nds_irq_domain || set_handle_irq(nds_handle_irq))
++		panic("NDS: cannot initialize interrupt controller");
++	writel_relaxed(1, NDS_IME);
++}
++
++/* Timer 2 counts overflows of timer 1. Sample the high word on both sides. */
++static u64 notrace nds_read_ticks(void)
++{
++	u16 high, low;
++
++	do {
++		high = readw_relaxed(NDS_TM_DATA(2));
++		low = readw_relaxed(NDS_TM_DATA(1));
++	} while (high != readw_relaxed(NDS_TM_DATA(2)));
++
++	return ((u32)high << 16) | low;
++}
++
++static u64 nds_clocksource_read(struct clocksource *cs)
++{
++	return nds_read_ticks();
++}
++
++static struct clocksource nds_clocksource = {
++	.name = "nds-timer",
++	.rating = 250,
++	.read = nds_clocksource_read,
++	.mask = CLOCKSOURCE_MASK(32),
++	.flags = CLOCK_SOURCE_IS_CONTINUOUS,
++};
++
++static int nds_tick_shutdown(struct clock_event_device *event)
++{
++	writew_relaxed(0, NDS_TM_CTRL(0));
++	writel_relaxed(BIT(NDS_IRQ_TIMER0), NDS_IF);
++	return 0;
++}
++
++static int nds_tick_periodic(struct clock_event_device *event)
++{
++	nds_tick_shutdown(event);
++	writew_relaxed((u16)-DIV_ROUND_CLOSEST(NDS_TIMER_HZ, HZ),
++		       NDS_TM_DATA(0));
++	writew_relaxed(NDS_TM_DIV64 | NDS_TM_IRQ | NDS_TM_ENABLE,
++		       NDS_TM_CTRL(0));
++	return 0;
++}
++
++static struct clock_event_device nds_clockevent = {
++	.name = "nds-tick",
++	.features = CLOCK_EVT_FEAT_PERIODIC,
++	.rating = 250,
++	.set_state_periodic = nds_tick_periodic,
++	.set_state_shutdown = nds_tick_shutdown,
++};
++
++static irqreturn_t nds_tick_interrupt(int irq, void *data)
++{
++	struct clock_event_device *event = data;
++
++	event->event_handler(event);
++	return IRQ_HANDLED;
++}
++
++void __init nds_timer_init(void)
++{
++	unsigned int irq;
++
++	writew_relaxed(0, NDS_TM_CTRL(0));
++	writew_relaxed(0, NDS_TM_CTRL(1));
++	writew_relaxed(0, NDS_TM_CTRL(2));
++	writew_relaxed(0, NDS_TM_DATA(1));
++	writew_relaxed(0, NDS_TM_DATA(2));
++	writew_relaxed(NDS_TM_CASCADE | NDS_TM_ENABLE, NDS_TM_CTRL(2));
++	writew_relaxed(NDS_TM_DIV64 | NDS_TM_ENABLE, NDS_TM_CTRL(1));
++
++	if (clocksource_register_hz(&nds_clocksource, NDS_TIMER_HZ))
++		panic("NDS: cannot register clocksource");
++	sched_clock_register(nds_read_ticks, 32, NDS_TIMER_HZ);
++
++	irq = irq_create_mapping(nds_irq_domain, NDS_IRQ_TIMER0);
++	if (!irq || request_irq(irq, nds_tick_interrupt, IRQF_TIMER,
++				"nds-tick", &nds_clockevent))
++		panic("NDS: cannot register timer IRQ");
++
++	nds_clockevent.irq = irq;
++	nds_clockevent.cpumask = cpumask_of(0);
++	clockevents_config_and_register(&nds_clockevent, NDS_TIMER_HZ, 1, 0xffff);
++	pr_notice("NDS: timer and IRQ ready\n");
++}
+diff --git a/arch/arm/mach-nds/irq-timer.h b/arch/arm/mach-nds/irq-timer.h
+new file mode 100644
+index 0000000..441f31a
+--- /dev/null
++++ b/arch/arm/mach-nds/irq-timer.h
+@@ -0,0 +1,10 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#ifndef __ARM_NDS_IRQ_TIMER_H
++#define __ARM_NDS_IRQ_TIMER_H
++
++#include <linux/init.h>
++
++void __init nds_irq_init(void);
++void __init nds_timer_init(void);
++
++#endif
+diff --git a/arch/arm/mach-nds/nds-tty.c b/arch/arm/mach-nds/nds-tty.c
+new file mode 100644
+index 0000000..49d42f8
+--- /dev/null
++++ b/arch/arm/mach-nds/nds-tty.c
+@@ -0,0 +1,209 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include <linux/bitops.h>
++#include <linux/console.h>
++#include <linux/array_size.h>
++#include <linux/init.h>
++#include <linux/io.h>
++#include <linux/jiffies.h>
++#include <linux/string.h>
++#include <linux/tty.h>
++#include <linux/tty_flip.h>
++#include <linux/workqueue.h>
++#include "boot-display.h"
++
++#define NDS_KEYINPUT ((void __iomem *)0x04000130)
++#define NDS_A BIT(0)
++#define NDS_B BIT(1)
++#define NDS_SELECT BIT(2)
++#define NDS_START BIT(3)
++#define NDS_RIGHT BIT(4)
++#define NDS_LEFT BIT(5)
++#define NDS_UP BIT(6)
++#define NDS_DOWN BIT(7)
++#define NDS_R BIT(8)
++#define NDS_L BIT(9)
++#define NDS_KEYS 0x03ff
++#define KEY_ROW 10
++
++static const char * const pages[] = {
++	"abcdefghijklmnopqrstuvwxyz0123456789-./?",
++	"ABCDEFGHIJKLMNOPQRSTUVWXYZ",
++	"!\"#$%&'()*+,:;<=>@[\\]^_`{|}~",
++};
++static struct tty_driver *nds_tty_driver;
++static struct tty_port nds_tty_port;
++static int page, selected;
++static u16 last_keys, chord_used;
++
++static void nds_poll_keys(struct work_struct *work);
++static DECLARE_DELAYED_WORK(nds_key_work, nds_poll_keys);
++
++static int nds_tty_open(struct tty_struct *tty, struct file *file)
++{
++	return tty_port_open(&nds_tty_port, tty, file);
++}
++
++static void nds_tty_close(struct tty_struct *tty, struct file *file)
++{
++	tty_port_close(&nds_tty_port, tty, file);
++}
++
++static void nds_tty_hangup(struct tty_struct *tty)
++{
++	tty_port_hangup(&nds_tty_port);
++}
++
++static ssize_t nds_tty_write(struct tty_struct *tty, const u8 *buf,
++			     size_t count)
++{
++	nds_console_write(NULL, (const char *)buf, count);
++	return count;
++}
++
++static unsigned int nds_tty_write_room(struct tty_struct *tty)
++{
++	return 4096;
++}
++
++static int nds_port_activate(struct tty_port *port, struct tty_struct *tty)
++{
++	last_keys = ~readw_relaxed(NDS_KEYINPUT) & NDS_KEYS;
++	chord_used = 0;
++	nds_console_show_key(pages[page][selected]);
++	schedule_delayed_work(&nds_key_work, 1);
++	return 0;
++}
++
++static void nds_port_shutdown(struct tty_port *port)
++{
++	cancel_delayed_work_sync(&nds_key_work);
++}
++
++static const struct tty_port_operations nds_port_ops = {
++	.activate = nds_port_activate,
++	.shutdown = nds_port_shutdown,
++};
++
++static const struct tty_operations nds_tty_ops = {
++	.open = nds_tty_open,
++	.close = nds_tty_close,
++	.hangup = nds_tty_hangup,
++	.write = nds_tty_write,
++	.write_room = nds_tty_write_room,
++};
++
++static struct tty_driver *nds_console_device(struct console *con, int *index)
++{
++	*index = 0;
++	return nds_tty_driver;
++}
++
++static struct console nds_tty_console = {
++	.name = "ttyds",
++	.write = nds_console_write,
++	.device = nds_console_device,
++	.flags = CON_ENABLED,
++	.index = 0,
++};
++
++static void nds_poll_keys(struct work_struct *work)
++{
++	const u16 keys = ~readw_relaxed(NDS_KEYINPUT) & NDS_KEYS;
++	const u16 pressed = keys & ~last_keys;
++	const u16 released = last_keys & ~keys;
++	const u16 shoulders = keys & (NDS_L | NDS_R);
++	const int page_count = ARRAY_SIZE(pages);
++	unsigned char ch = 0;
++	int step = 0;
++
++	last_keys = keys;
++
++	if (pressed & (NDS_A | NDS_B | NDS_START | NDS_SELECT))
++		chord_used |= shoulders;
++	if ((released & NDS_L) && !(chord_used & NDS_L)) {
++		page = (page + page_count - 1) % page_count;
++		selected = 0;
++	} else if ((released & NDS_R) && !(chord_used & NDS_R)) {
++		page = (page + 1) % page_count;
++		selected = 0;
++	}
++	chord_used &= keys;
++
++	if (pressed & NDS_RIGHT)
++		step = 1;
++	else if (pressed & NDS_LEFT)
++		step = -1;
++	else if (pressed & NDS_DOWN)
++		step = KEY_ROW;
++	else if (pressed & NDS_UP)
++		step = -KEY_ROW;
++
++	if (step) {
++		const int total = strlen(pages[page]);
++
++		selected = (selected + total + step) % total;
++	}
++
++	if (step || (released & (NDS_L | NDS_R)))
++		nds_console_show_key(pages[page][selected]);
++
++	if (shoulders & NDS_L) {
++		if (pressed & NDS_START)
++			ch = 3;   /* Ctrl-C */
++		else if (pressed & NDS_B)
++			ch = 4;   /* Ctrl-D */
++	} else if (shoulders & NDS_R) {
++		if (pressed & NDS_A)
++			ch = '\t';
++		else if (pressed & NDS_B)
++			ch = 21;  /* Ctrl-U */
++		else if (pressed & NDS_START)
++			ch = 23;  /* Ctrl-W */
++	} else {
++		if (pressed & NDS_START)
++			ch = '\n';
++		else if (pressed & NDS_SELECT)
++			ch = ' ';
++		else if (pressed & NDS_B)
++			ch = 127;
++		else if (pressed & NDS_A)
++			ch = pages[page][selected];
++	}
++
++	if (ch && tty_insert_flip_char(&nds_tty_port, ch, TTY_NORMAL))
++		tty_flip_buffer_push(&nds_tty_port);
++	schedule_delayed_work(&nds_key_work, max(1UL, msecs_to_jiffies(20)));
++}
++
++static int __init nds_tty_init(void)
++{
++	struct tty_driver *driver;
++	int ret;
++
++	driver = tty_alloc_driver(1, TTY_DRIVER_REAL_RAW);
++	if (IS_ERR(driver))
++		return PTR_ERR(driver);
++
++	tty_port_init(&nds_tty_port);
++	nds_tty_port.ops = &nds_port_ops;
++	driver->driver_name = "nds-terminal";
++	driver->name = "ttyds";
++	driver->type = TTY_DRIVER_TYPE_CONSOLE;
++	driver->init_termios = tty_std_termios;
++	driver->init_termios.c_cflag |= CLOCAL;
++	driver->init_termios.c_cc[VERASE] = 127;
++	tty_set_operations(driver, &nds_tty_ops);
++	tty_port_link_device(&nds_tty_port, driver, 0);
++	ret = tty_register_driver(driver);
++	if (ret) {
++		tty_port_destroy(&nds_tty_port);
++		tty_driver_kref_put(driver);
++		return ret;
++	}
++
++	nds_tty_driver = driver;
++	add_preferred_console("ttyds", 0, NULL);
++	register_console(&nds_tty_console);
++	return 0;
++}
++device_initcall(nds_tty_init);
+diff --git a/arch/arm/mm/Kconfig b/arch/arm/mm/Kconfig
+index 6574659..a3f8d1b 100644
+--- a/arch/arm/mm/Kconfig
++++ b/arch/arm/mm/Kconfig
+@@ -918,7 +918,7 @@ config NEED_KUSER_HELPERS
+ 
+ config KUSER_HELPERS
+ 	bool "Enable kuser helpers in vector page" if !NEED_KUSER_HELPERS
+-	depends on MMU
++	depends on MMU || ARCH_NDS
+ 	default y
+ 	help
+ 	  Warning: disabling this option may break user programs.
+diff --git a/arch/arm/mm/proc-arm946.S b/arch/arm/mm/proc-arm946.S
+index f3d4e18..9ecbddf 100644
+--- a/arch/arm/mm/proc-arm946.S
++++ b/arch/arm/mm/proc-arm946.S
+@@ -343,6 +343,10 @@ __arm946_setup:
+ 	mcr	p15, 0, r0, c6, c5, 0
+ 	mcr	p15, 0, r0, c6, c6, 0
+ 	mcr	p15, 0, r0, c6, c7, 0
++#ifdef CONFIG_ARCH_NDS
++	mov	r0, #0x17			@ low ITCM helper page, 4 KiB
++	mcr	p15, 0, r0, c6, c3, 0
++#endif
+ 
+ 	mov	r0, #0x0000003F			@ base = 0, size = 4GB
+ 	mcr	p15, 0, r0, c6,	c0, 0		@ set region 0, default
+@@ -378,6 +382,9 @@ __arm946_setup:
+  */
+ 	mov	r0, #0x00000031
+ 	orr	r0, r0, #0x00000200
++#ifdef CONFIG_ARCH_NDS
++	orr	r0, r0, #0x00002000		@ region 3 user read-only
++#endif
+ 	mcr	p15, 0, r0, c5, c0, 2		@ set data access permission
+ 	mcr	p15, 0, r0, c5, c0, 3		@ set inst. access permission
+ 
+diff --git a/lib/fonts/Kconfig b/lib/fonts/Kconfig
+index 7d03823..bdddf5e 100644
+--- a/lib/fonts/Kconfig
++++ b/lib/fonts/Kconfig
+@@ -37,7 +37,7 @@ config FONT_8x8
+ 
+ config FONT_8x16
+ 	bool "VGA 8x16 font" if FONTS
+-	default y if !SPARC && !FONTS
++	default y if !SPARC && !FONTS && !ARCH_NDS
+ 	help
+ 	  This is the "high resolution" font for the VGA frame buffer (the one
+ 	  provided by the VGA text console 80x25 mode.
+@@ -77,8 +77,9 @@ config FONT_ACORN_8x8
+ 	  glyphs.
+ 
+ config FONT_MINI_4x6
+-	bool "Mini 4x6 font"
+-	depends on !SPARC && FONTS
++	bool "Mini 4x6 font" if FONTS
++	depends on !SPARC && (FONTS || ARCH_NDS)
++	default y if ARCH_NDS
+ 
+ config FONT_6x10
+ 	bool "Medium-size 6x10 font"
