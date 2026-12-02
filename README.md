@@ -16,8 +16,8 @@ HOW TO UPDATE :
 1) copy the new nds file
 
 Starting with 1.1.0, the ROM creates a standard directory layout under
-`/linux` on a writable DLDI-compatible microSD, including `/linux/Package`.
-Existing files are kept. The root shell starts in `/home/ds`. See
+`/linux` on a writable DLDI-compatible microSD, including `/linux/PackageS`.
+Existing files are kept. The root shell starts in `/linux/DS`. See
 [CONTROLS.txt](CONTROLS.txt) and [BUILD.txt](BUILD.txt) for details.
 
 What can you do ? :
