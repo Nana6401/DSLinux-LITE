@@ -1,5 +1,5 @@
 # DSLinux-LITE
-Linux 7.3.5 on a original DS without the ram extension !
+Linux 7.3.5 on a original DS without the need of ram extension !
 
 This port of linux was created thanks to nugget-linux and dslinux source code . (and also ai srry)
 
