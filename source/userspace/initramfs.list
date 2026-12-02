@@ -79,3 +79,10 @@ file /etc/passwd passwd 0644 0 0
 file /etc/group group 0644 0 0
 nod /dev/input/event0 0600 0 0 c 13 64
 nod /dev/input/js0 0600 0 0 c 13 0
+dir /linux 0755 0 0
+dir /linux/DS 0755 0 0
+dir /linux/Packages 0755 0 0
+dir /mnt/sd 0755 0 0
+nod /dev/nds-sd 0600 0 0 b 240 0
+file /bin/fetch fetch 0755 0 0
+slink /bin/chmod busybox 0777 0 0

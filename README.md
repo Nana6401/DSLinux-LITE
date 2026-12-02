@@ -15,10 +15,7 @@ HOW TO INSTALL :
 HOW TO UPDATE :
 1) copy the new nds file
 
-Starting with 1.1.0, the ROM creates a standard directory layout under
-`/linux` on a writable DLDI-compatible microSD, including `/linux/PackageS`.
-Existing files are kept. The root shell starts in `/linux/DS`. See
-[CONTROLS.txt](CONTROLS.txt) and [BUILD.txt](BUILD.txt) for details.
+The ROM creates `/linux/DS` and `/linux/Packages` on a writable DLDI-compatible microSD. The shell starts in `/linux/DS`. Run `fetch` for system info and use `sh ./script.sh` to launch scripts. See [CONTROLS.txt](CONTROLS.txt) and [BUILD.txt](BUILD.txt).
 
 What can you do ? :
 You can use a normal linux kernel as a normal os on the ds , a graphical interface will be added after the package manager.

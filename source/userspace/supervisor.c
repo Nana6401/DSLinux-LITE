@@ -1,15 +1,38 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-static long call3(long number, long a, long b, long c)
+static long call5(long number, long a, long b, long c, long d, long e)
 {
 	register long r0 asm("r0") = a;
 	register long r1 asm("r1") = b;
 	register long r2 asm("r2") = c;
-	register long r3 asm("r3") = 0;
+	register long r3 asm("r3") = d;
+	register long r4 asm("r4") = e;
 	register long r7 asm("r7") = number;
 
-	asm volatile("svc 0" : "+r"(r0) : "r"(r1), "r"(r2), "r"(r3), "r"(r7)
+	asm volatile("svc 0" : "+r"(r0)
+		     : "r"(r1), "r"(r2), "r"(r3), "r"(r4), "r"(r7)
 		     : "memory", "cc");
 	return r0;
+}
+
+static long call3(long number, long a, long b, long c)
+{
+	return call5(number, a, b, c, 0, 0);
+}
+
+static long mount(const char *source, const char *path, const char *type,
+		  long flags, const char *options)
+{
+	return call5(21, (long)source, (long)path, (long)type, flags, (long)options);
+}
+
+static void mount_sd(void)
+{
+	const long sd_flags = 2 | 4 | 16; /* MS_NOSUID | MS_NODEV | MS_SYNCHRONOUS */
+	const long bind = 4096; /* MS_BIND */
+
+	if (!mount("/dev/nds-sd", "/mnt/sd", "vfat", sd_flags,
+		   "shortname=mixed,errors=remount-ro"))
+		mount("/mnt/sd/linux", "/linux", 0, bind, 0);
 }
 
 static long start_shell(const char *path, const char **argv, const char **env)
@@ -57,12 +80,13 @@ void _start(void)
 	argv[0] = "-ash";
 	argv[1] = "-i";
 	argv[2] = 0;
-	env[0] = "HOME=/home/ds";
+	env[0] = "HOME=/linux/DS";
 	env[1] = "PATH=/bin";
 	env[2] = "TERM=dumb";
 	env[3] = "PS1=ds# ";
 	env[4] = 0;
-	call3(12, (long)"/home/ds", 0, 0); /* chdir */
+	mount_sd();
+	call3(12, (long)"/linux/DS", 0, 0); /* chdir */
 	for (;;) {
 		pid = start_shell("/bin/ash", argv, env);
 		if (pid > 0) {

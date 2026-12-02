@@ -1,0 +1,178 @@
+diff --git a/arch/arm/boot/dts/nintendo/nintendo-ds.dts b/arch/arm/boot/dts/nintendo/nintendo-ds.dts
+index 4bb50b1..90c652f 100644
+--- a/arch/arm/boot/dts/nintendo/nintendo-ds.dts
++++ b/arch/arm/boot/dts/nintendo/nintendo-ds.dts
+@@ -1,6 +1,9 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ /dts-v1/;
+ 
++/* Keep the ARM9 loader's DLDI driver and volume handoff alive. */
++/memreserve/ 0x02000000 0x00008000;
++
+ / {
+ 	model = "Nintendo DS";
+ 	compatible = "nintendo,ds";
+diff --git a/arch/arm/mach-nds/Makefile b/arch/arm/mach-nds/Makefile
+index 62d8419..8fe662d 100644
+--- a/arch/arm/mach-nds/Makefile
++++ b/arch/arm/mach-nds/Makefile
+@@ -1,2 +1,3 @@
+ # SPDX-License-Identifier: GPL-2.0-only
+ obj-y += board.o boot-console.o irq-timer.o nds-tty.o touch-keyboard.o
++obj-$(CONFIG_BLOCK) += sd-block.o
+diff --git a/arch/arm/mach-nds/sd-block.c b/arch/arm/mach-nds/sd-block.c
+new file mode 100644
+index 0000000..8c9d390
+--- /dev/null
++++ b/arch/arm/mach-nds/sd-block.c
+@@ -0,0 +1,150 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include <linux/blkdev.h>
++#include <linux/bio.h>
++#include <linux/init.h>
++#include <linux/io.h>
++#include <linux/spinlock.h>
++
++#define NDS_SD_MAJOR 240
++#define NDS_DLDI ((const volatile struct nds_dldi *)0x02006060)
++#define NDS_SD_BOOT ((const volatile struct nds_sd_boot *)0x02001fc0)
++#define NDS_EXMEMCNT ((void __iomem *)0x04000204)
++#define NDS_SD_MAGIC 0x4e445353
++
++struct nds_dldi {
++	char id[4];
++	u32 features;
++	bool (*startup)(void);
++	bool (*inserted)(void);
++	bool (*read)(u32 sector, u32 count, void *data);
++	bool (*write)(u32 sector, u32 count, const void *data);
++	bool (*clear)(void);
++	bool (*shutdown)(void);
++};
++
++struct nds_sd_boot {
++	u32 magic;
++	u32 first_sector;
++	u32 sector_count;
++};
++
++static DEFINE_RAW_SPINLOCK(nds_sd_lock);
++static u8 transfer_buffer[512] __aligned(32);
++static u32 first_sector, sector_count;
++
++static bool nds_sd_transfer(unsigned int sector, void *data, bool write)
++{
++	unsigned long flags;
++	u16 ownership;
++	bool ok;
++
++	raw_spin_lock_irqsave(&nds_sd_lock, flags);
++	ownership = readw_relaxed(NDS_EXMEMCNT);
++	writew_relaxed(ownership & ~BIT(11), NDS_EXMEMCNT);
++	if (write) {
++		memcpy(transfer_buffer, data, sizeof(transfer_buffer));
++		ok = NDS_DLDI->write(first_sector + sector, 1, transfer_buffer);
++	} else {
++		ok = NDS_DLDI->read(first_sector + sector, 1, transfer_buffer);
++		if (ok)
++			memcpy(data, transfer_buffer, sizeof(transfer_buffer));
++	}
++	writew_relaxed(ownership, NDS_EXMEMCNT);
++	raw_spin_unlock_irqrestore(&nds_sd_lock, flags);
++	return ok;
++}
++
++static void nds_sd_submit_bio(struct bio *bio)
++{
++	struct bio_vec segment;
++	struct bvec_iter iter;
++	sector_t sector = bio->bi_iter.bi_sector;
++	const unsigned int op = bio_op(bio);
++
++	if (op == REQ_OP_FLUSH) {
++		bio_endio(bio);
++		return;
++	}
++	if ((op != REQ_OP_READ && op != REQ_OP_WRITE) ||
++	    sector >= sector_count || bio_sectors(bio) > sector_count - sector)
++		goto failed;
++
++	bio_for_each_segment(segment, bio, iter) {
++		unsigned int offset;
++		u8 *data = bvec_virt(&segment);
++
++		if (segment.bv_len & (sizeof(transfer_buffer) - 1))
++			goto failed;
++		for (offset = 0; offset < segment.bv_len;
++		     offset += sizeof(transfer_buffer), ++sector) {
++			if (!nds_sd_transfer(sector, data + offset, op == REQ_OP_WRITE))
++				goto failed;
++		}
++	}
++	bio_endio(bio);
++	return;
++
++failed:
++	bio_io_error(bio);
++}
++
++static const struct block_device_operations nds_sd_ops = {
++	.submit_bio = nds_sd_submit_bio,
++};
++
++static int __init nds_sd_init(void)
++{
++	struct queue_limits limits = {
++		.logical_block_size = 512,
++		.physical_block_size = 512,
++		.max_hw_sectors = 8,
++	};
++	struct gendisk *disk;
++	unsigned long flags;
++	u16 ownership;
++	bool ready;
++	int ret;
++
++	if (NDS_SD_BOOT->magic != NDS_SD_MAGIC ||
++	    (NDS_DLDI->features & 0x23) != 0x23)
++		return 0;
++	first_sector = NDS_SD_BOOT->first_sector;
++	sector_count = NDS_SD_BOOT->sector_count;
++	if (!sector_count || first_sector > U32_MAX - (sector_count - 1) ||
++	    !NDS_DLDI->startup || !NDS_DLDI->inserted ||
++	    !NDS_DLDI->read || !NDS_DLDI->write)
++		return -EINVAL;
++
++	local_irq_save(flags);
++	ownership = readw_relaxed(NDS_EXMEMCNT);
++	writew_relaxed(ownership & ~BIT(11), NDS_EXMEMCNT);
++	ready = NDS_DLDI->startup() && NDS_DLDI->inserted();
++	writew_relaxed(ownership, NDS_EXMEMCNT);
++	local_irq_restore(flags);
++	if (!ready)
++		return -ENODEV;
++
++	ret = register_blkdev(NDS_SD_MAJOR, "nds-sd");
++	if (ret < 0)
++		return ret;
++	disk = blk_alloc_disk(&limits, NUMA_NO_NODE);
++	if (IS_ERR(disk)) {
++		ret = PTR_ERR(disk);
++		goto unregister;
++	}
++	disk->major = NDS_SD_MAJOR;
++	disk->first_minor = 0;
++	disk->minors = 1;
++	disk->flags |= GENHD_FL_NO_PART;
++	disk->fops = &nds_sd_ops;
++	strscpy(disk->disk_name, "nds-sd", sizeof(disk->disk_name));
++	set_capacity(disk, sector_count);
++	ret = add_disk(disk);
++	if (!ret)
++		return 0;
++	put_disk(disk);
++unregister:
++	unregister_blkdev(NDS_SD_MAJOR, "nds-sd");
++	return ret;
++}
++device_initcall(nds_sd_init);

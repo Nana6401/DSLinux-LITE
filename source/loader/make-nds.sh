@@ -31,6 +31,6 @@ arm9[0x2000:0x2000 + len(sd)] = sd
 arm9.extend(Path("Image").read_bytes())
 Path("arm9.bin").write_bytes(arm9)
 PYTHON
-ndstool -c DSLinux-LITE-1.1.0.nds \
+ndstool -c DSLinux-LITE-1.1.2.nds \
     -9 arm9.bin -r9 0x02000000 -e9 0x02000000 \
     -7 arm7.bin -r7 0x03800000 -e7 0x03800000

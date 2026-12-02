@@ -1,0 +1,16 @@
+DSLinux-LITE 1.1.2
+
+Copy DSLinux-LITE-1.1.2.nds to the flashcart's microSD and launch it.
+The ROM contains the kernel and boot filesystem.
+
+The ROM creates linux/DS and linux/Packages on a writable compatible
+microSD. The shell starts in /linux/DS. With no card mounted, this
+layout is available in RAM. Packages is for storing archives.
+Run SD scripts with sh ./script.sh.
+
+Run fetch to see the OS, handheld specs, shell, uptime, RAM, and SD
+space. chmod supports numeric and symbolic modes on Linux files.
+FAT does not store individual Unix permission bits.
+
+Boot, SD file access, fetch and chmod were tested in DeSmuME.
+The latest build still needs a test on a physical M3 DS Simply.

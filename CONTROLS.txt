@@ -1,6 +1,6 @@
-DSLinux 1.1.0 — DS terminal controls
+DSLinux 1.1.2 — DS terminal controls
 
-Boot DSLinux-LITE-1.1.0.nds from your homebrew launcher. The top screen shows the shell and the currently selected character after “key:”. The shell prompt is ds#.
+Boot DSLinux-LITE-1.1.2.nds from your homebrew launcher. The top screen shows the shell and the currently selected character after “key:”. The shell prompt is ds#.
 
 Touch keyboard
 --------------
