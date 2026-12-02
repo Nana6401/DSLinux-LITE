@@ -7,9 +7,6 @@ HUGE HUGE THANKS TO ACTION RETRO FOR NUGGET-LINUX the kernel he made is so tiny 
 
 For now no package manager but i am working on one easy to control.
 
-BUG WAIT FOR 1.1.1 :
-IN THE LAST VERSION WE FORGOT TO MOUNT THE CREATED LINUX FOLDER THAT SHOULDNT BREAK ANYTHING BUT FILES CANNNOT BE ACCESS IN THE DS
-
 HOW TO INSTALL :
 1) download the latest nds
 2) Copy the nds file to the root of your r4 sd card
