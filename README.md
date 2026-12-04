@@ -19,3 +19,6 @@ The ROM creates `/linux/DS` and `/linux/Packages` on a writable DLDI-compatible 
 
 What can you do ? :
 You can use a normal linux kernel as a normal os on the ds , a graphical interface will be added after the package manager.
+
+How to create a package for dslinux:
+COMING TO 1.2.0
