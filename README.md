@@ -34,4 +34,9 @@ See [Making a DSLinux-LITE package](PACKAGES.md) for a working example, the arch
 
 ## Get Brand new verified packages !
 
-Verified pacakges can be download from my website ! (still preparing the download page)
+Verified pacakges can be download from https://github.com/Nana6401/DSLinux-LITE/tree/main/packages)
+
+## HOW TO RUN SPECIAL PACKAGES
+Some packages require special commands to run . Here they are :
+1) Micropython
+to run micropython use the command "exec ./bin/python " and a filename if wanting to use a .py file
