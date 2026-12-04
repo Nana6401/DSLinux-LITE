@@ -24,7 +24,7 @@ HOW TO OPEN GUI IN DSLINUX :
 The ROM creates `/linux/DS` and `/linux/Packages` on a writable DLDI-compatible microSD. The shell starts in `/linux/DS`. Run `fetch` for system info and use `sh ./script.sh` to launch scripts. See [CONTROLS.txt](CONTROLS.txt) and [BUILD.txt](BUILD.txt).
 
 What can you do ? :
-You can use a normal linux kernel as a normal os on the ds , a graphical interface will be added after the package manager.
+You can use a normal linux kernel as a normal os on the ds with the extra pacakge manager and gui added in there for funzies
 
 ## Make your own package
 
