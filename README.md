@@ -15,6 +15,10 @@ HOW TO INSTALL :
 HOW TO UPDATE :
 1) copy the new nds file
 
+HOW TO OPEN GUI IN DSLINUX :
+1) start dslinux
+2) enter the command "gui" without quotations
+
 The ROM creates `/linux/DS` and `/linux/Packages` on a writable DLDI-compatible microSD. The shell starts in `/linux/DS`. Run `fetch` for system info and use `sh ./script.sh` to launch scripts. See [CONTROLS.txt](CONTROLS.txt) and [BUILD.txt](BUILD.txt).
 
 What can you do ? :
