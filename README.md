@@ -29,3 +29,7 @@ You can use a normal linux kernel as a normal os on the ds with the extra pacakg
 ## Make your own package
 
 See [Making a DSLinux-LITE package](PACKAGES.md) for a working example, the archive format, and troubleshooting.
+
+## Get Brand new verified packages !
+
+Verified pacakges can be download from my website ! (still preparing the download page)
