@@ -50,11 +50,11 @@ and run the following commands at the `ds#` prompt.
 
 ```sh
 dspkg install hello-ds
-exec dspkg run hello-ds Nana
+exec dspkg run hello-ds yourusername
 ```
 
 You should see `hello-ds: installed` after the first command and
-`Hello from DSLinux-LITE, Nana!` after the second. Arguments after the
+`Hello from DSLinux-LITE, yourusername!` after the second. Arguments after the
 package name are passed to the entry point.
 
 Use `exec dspkg run` from the boot shell for shell packages on the 4 MiB
