@@ -1,4 +1,8 @@
 export PATH=/bin
 export PS1='ds# '
 echo "DSLinux BusyBox ash"
-echo "L/R change keys. Start runs."
+echo "Use the touchscreen keyboard."
+
+gui() {
+    exec /bin/gui "$@"
+}

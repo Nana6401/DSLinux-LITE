@@ -1,0 +1,375 @@
+diff --git a/arch/arm/mach-nds/Kconfig b/arch/arm/mach-nds/Kconfig
+index 79d9219..647b4f4 100644
+--- a/arch/arm/mach-nds/Kconfig
++++ b/arch/arm/mach-nds/Kconfig
+@@ -5,6 +5,8 @@ config ARCH_NDS
+ 	select CPU_ARM946E
+ 	select FONT_SUPPORT
+ 	select NO_IOPORT_MAP
++	select FB_IOMEM_FOPS if FB
++	select FB_PROVIDE_GET_FB_UNMAPPED_AREA if FB
+ 	help
+ 	  Select the ARM946E-S CPU used by the Nintendo DS and DS Lite.
+ 	  This early port defines the board and memory layout. A DS loader,
+diff --git a/arch/arm/mach-nds/Makefile b/arch/arm/mach-nds/Makefile
+index 8fe662d..12246fc 100644
+--- a/arch/arm/mach-nds/Makefile
++++ b/arch/arm/mach-nds/Makefile
+@@ -1,3 +1,4 @@
+ # SPDX-License-Identifier: GPL-2.0-only
+ obj-y += board.o boot-console.o irq-timer.o nds-tty.o touch-keyboard.o
+ obj-$(CONFIG_BLOCK) += sd-block.o
++obj-$(CONFIG_FB) += framebuffer.o
+diff --git a/arch/arm/mach-nds/boot-console.c b/arch/arm/mach-nds/boot-console.c
+index 4a21b66..d2fb8ee 100644
+--- a/arch/arm/mach-nds/boot-console.c
++++ b/arch/arm/mach-nds/boot-console.c
+@@ -12,7 +12,6 @@
+ #define NDS_TEXT_Y	4
+ #define NDS_COLS	62
+ #define NDS_ROWS	25
+-#define NDS_KEY_Y	184
+ #define GLYPH_WIDTH	4
+ #define GLYPH_HEIGHT	6
+ #define LINE_HEIGHT	(GLYPH_HEIGHT + 1)
+@@ -45,14 +44,6 @@ static void draw_text(unsigned int top, const unsigned char *line)
+ 	}
+ }
+ 
+-void nds_console_show_key(unsigned char key)
+-{
+-	unsigned char footer[NDS_COLS] = "key:a A:type B:del START:run";
+-
+-	footer[4] = key;
+-	draw_text(NDS_KEY_Y, footer);
+-}
+-
+ static void next_line(unsigned int *dirty_rows)
+ {
+ 	column = 0;
+diff --git a/arch/arm/mach-nds/boot-display.h b/arch/arm/mach-nds/boot-display.h
+index dbbe5ae..8b60856 100644
+--- a/arch/arm/mach-nds/boot-display.h
++++ b/arch/arm/mach-nds/boot-display.h
+@@ -9,6 +9,5 @@
+ struct console;
+ void nds_boot_console_init(void);
+ void nds_console_write(struct console *con, const char *text, unsigned int count);
+-void nds_console_show_key(unsigned char key);
+ 
+ #endif
+\ No newline at end of file
+diff --git a/arch/arm/mach-nds/framebuffer.c b/arch/arm/mach-nds/framebuffer.c
+new file mode 100644
+index 0000000..1a80b10
+--- /dev/null
++++ b/arch/arm/mach-nds/framebuffer.c
+@@ -0,0 +1,144 @@
++#include <linux/uaccess.h>
++// SPDX-License-Identifier: GPL-2.0-only
++#include <linux/fb.h>
++#include <linux/init.h>
++#include <linux/io.h>
++#include <linux/mm.h>
++
++#define WIDTH 256
++#define HEIGHT 192
++#define STRIDE (WIDTH * sizeof(u16))
++#define FB_BYTES (HEIGHT * STRIDE)
++#define VRAM_B_ADDR 0x06820000
++#define VRAM_B ((void __iomem *)VRAM_B_ADDR)
++#define DISPLAY ((void __iomem *)0x04000000)
++#define VRAM_B_CONTROL ((void __iomem *)0x04000241)
++#define DISPLAY_MODE_MASK 0x000f0000
++#define DISPLAY_VRAM_B 0x00060000
++
++/* fbdev serializes the open and release callbacks with info->lock. */
++static u32 saved_display;
++static u8 saved_bank;
++static unsigned int opens;
++
++static int nds_fb_open(struct fb_info *info, int user)
++{
++	if (!opens++) {
++		unsigned int offset;
++
++		saved_display = readl_relaxed(DISPLAY);
++		saved_bank = readb_relaxed(VRAM_B_CONTROL);
++		writeb_relaxed(0x80, VRAM_B_CONTROL);
++		for (offset = 0; offset < FB_BYTES; offset += sizeof(u16))
++			writew_relaxed(0, VRAM_B + offset);
++		writel_relaxed((saved_display & ~DISPLAY_MODE_MASK) |
++			       DISPLAY_VRAM_B, DISPLAY);
++	}
++	return 0;
++}
++
++static int nds_fb_release(struct fb_info *info, int user)
++{
++	if (!--opens) {
++		writel_relaxed(saved_display, DISPLAY);
++		writeb_relaxed(saved_bank, VRAM_B_CONTROL);
++	}
++	return 0;
++}
++
++static int nds_fb_check_var(struct fb_var_screeninfo *var, struct fb_info *info)
++{
++	if (var->xres != WIDTH || var->yres != HEIGHT ||
++	    var->xres_virtual != WIDTH || var->yres_virtual != HEIGHT ||
++	    var->xoffset || var->yoffset || var->bits_per_pixel != 16)
++		return -EINVAL;
++	var->red = info->var.red;
++	var->green = info->var.green;
++	var->blue = info->var.blue;
++	var->transp = info->var.transp;
++	return 0;
++}
++
++static int nds_fb_mmap(struct fb_info *info, struct vm_area_struct *vma)
++{
++	/* The no-MMU fbdev core supplies the physical screen address. */
++	if (vma->vm_pgoff || vma->vm_start != VRAM_B_ADDR ||
++	    vma->vm_end - vma->vm_start > FB_BYTES)
++		return -EINVAL;
++	return 0;
++}
++
++static ssize_t nds_fb_write(struct fb_info *info, const char __user *buffer,
++                            size_t count, loff_t *position)
++{
++    u16 pixels[128];
++    size_t done = 0;
++
++    if (*position < 0 || (*position & 1) || (count & 1))
++        return -EINVAL;
++    if (!count)
++        return 0;
++    if (*position >= FB_BYTES)
++        return -ENOSPC;
++    count = min_t(size_t, count, FB_BYTES - *position);
++
++    while (done < count) {
++        size_t bytes = min(count - done, sizeof(pixels));
++        size_t i;
++
++        if (copy_from_user(pixels, buffer + done, bytes))
++            return done ? (ssize_t)done : -EFAULT;
++        for (i = 0; i < bytes / sizeof(u16); i++)
++            writew_relaxed(pixels[i], VRAM_B + *position + i * sizeof(u16));
++        *position += bytes;
++        done += bytes;
++    }
++    return done;
++}
++
++static const struct fb_ops nds_fb_ops = {
++	.fb_open = nds_fb_open,
++	.fb_release = nds_fb_release,
++	.fb_read = fb_io_read,
++	.fb_write = nds_fb_write,
++	.fb_check_var = nds_fb_check_var,
++	.fb_mmap = nds_fb_mmap,
++};
++
++static int __init nds_fb_init(void)
++{
++	struct fb_info *info = framebuffer_alloc(0, NULL);
++	int ret;
++
++	if (!info)
++		return -ENOMEM;
++	info->fbops = &nds_fb_ops;
++	info->screen_base = VRAM_B;
++	info->screen_size = FB_BYTES;
++	info->fix = (struct fb_fix_screeninfo) {
++		.id = "Nintendo DS",
++		.smem_start = VRAM_B_ADDR,
++		.smem_len = FB_BYTES,
++		.type = FB_TYPE_PACKED_PIXELS,
++		.visual = FB_VISUAL_TRUECOLOR,
++		.line_length = STRIDE,
++		.accel = FB_ACCEL_NONE,
++	};
++	info->var = (struct fb_var_screeninfo) {
++		.xres = WIDTH,
++		.yres = HEIGHT,
++		.xres_virtual = WIDTH,
++		.yres_virtual = HEIGHT,
++		.bits_per_pixel = 16,
++		.red = { .offset = 0, .length = 5 },
++		.green = { .offset = 5, .length = 5 },
++		.blue = { .offset = 10, .length = 5 },
++		.width = (u32)-1,
++		.height = (u32)-1,
++	};
++	ret = register_framebuffer(info);
++	if (ret)
++		framebuffer_release(info);
++	return ret;
++}
++device_initcall(nds_fb_init);
+diff --git a/arch/arm/mach-nds/nds-tty.c b/arch/arm/mach-nds/nds-tty.c
+index 46f2c37..6771e55 100644
+--- a/arch/arm/mach-nds/nds-tty.c
++++ b/arch/arm/mach-nds/nds-tty.c
+@@ -6,7 +6,6 @@
+ #include <linux/input.h>
+ #include <linux/io.h>
+ #include <linux/jiffies.h>
+-#include <linux/string.h>
+ #include <linux/tty.h>
+ #include <linux/tty_flip.h>
+ #include <linux/workqueue.h>
+@@ -27,17 +26,10 @@
+ #define NDS_KEYS 0x03ff
+ #define NDS_X BIT(10)
+ #define NDS_Y BIT(11)
+-#define KEY_ROW 10
+ 
+-static const char * const pages[] = {
+-	"abcdefghijklmnopqrstuvwxyz0123456789-./?",
+-	"ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+-	"!\"#$%&'()*+,:;<=>@[\\]^_`{|}~",
+-};
+ static struct tty_driver *nds_tty_driver;
+ static struct tty_port nds_tty_port;
+-static int page, selected;
+-static u16 last_keys, chord_used, extra_keys;
++static u16 extra_keys;
+ static bool terminal_active;
+ static struct input_dev *nds_gamepad;
+ static const struct {
+@@ -83,10 +75,7 @@ static unsigned int nds_tty_write_room(struct tty_struct *tty)
+ static int nds_port_activate(struct tty_port *port, struct tty_struct *tty)
+ {
+ 	cancel_delayed_work_sync(&nds_key_work);
+-	last_keys = ~readw_relaxed(NDS_KEYINPUT) & NDS_KEYS;
+ 	terminal_active = true;
+-	chord_used = 0;
+-	nds_console_show_key(pages[page][selected]);
+ 	nds_touch_keyboard_init();
+ 	schedule_delayed_work(&nds_key_work, 1);
+ 	return 0;
+@@ -142,77 +131,6 @@ static void nds_report_gamepad(u16 keys)
+ 	input_sync(nds_gamepad);
+ }
+ 
+-static void nds_poll_terminal(u16 keys, unsigned char touch)
+-{
+-	const u16 pressed = keys & ~last_keys;
+-	const u16 released = last_keys & ~keys;
+-	const u16 shoulders = keys & (NDS_L | NDS_R);
+-	const int page_count = ARRAY_SIZE(pages);
+-	unsigned char ch = 0;
+-	int step = 0;
+-
+-	last_keys = keys;
+-
+-	if (pressed & (NDS_A | NDS_B | NDS_START | NDS_SELECT))
+-		chord_used |= shoulders;
+-	if ((released & NDS_L) && !(chord_used & NDS_L)) {
+-		page = (page + page_count - 1) % page_count;
+-		selected = 0;
+-	} else if ((released & NDS_R) && !(chord_used & NDS_R)) {
+-		page = (page + 1) % page_count;
+-		selected = 0;
+-	}
+-	chord_used &= keys;
+-
+-	if (pressed & NDS_RIGHT)
+-		step = 1;
+-	else if (pressed & NDS_LEFT)
+-		step = -1;
+-	else if (pressed & NDS_DOWN)
+-		step = KEY_ROW;
+-	else if (pressed & NDS_UP)
+-		step = -KEY_ROW;
+-
+-	if (step) {
+-		const int total = strlen(pages[page]);
+-
+-		selected = (selected + total + step) % total;
+-	}
+-
+-	if (step || (released & (NDS_L | NDS_R)))
+-		nds_console_show_key(pages[page][selected]);
+-
+-	if (shoulders & NDS_L) {
+-		if (pressed & NDS_START)
+-			ch = 3;   /* Ctrl-C */
+-		else if (pressed & NDS_B)
+-			ch = 4;   /* Ctrl-D */
+-	} else if (shoulders & NDS_R) {
+-		if (pressed & NDS_A)
+-			ch = '\t';
+-		else if (pressed & NDS_B)
+-			ch = 21;  /* Ctrl-U */
+-		else if (pressed & NDS_START)
+-			ch = 23;  /* Ctrl-W */
+-	} else {
+-		if (pressed & NDS_START)
+-			ch = '\n';
+-		else if (pressed & NDS_SELECT)
+-			ch = ' ';
+-		else if (pressed & NDS_B)
+-			ch = 127;
+-		else if (pressed & NDS_A)
+-			ch = pages[page][selected];
+-	}
+-
+-	if (ch)
+-		tty_insert_flip_char(&nds_tty_port, ch, TTY_NORMAL);
+-	if (touch)
+-		tty_insert_flip_char(&nds_tty_port, touch, TTY_NORMAL);
+-	if (ch || touch)
+-		tty_flip_buffer_push(&nds_tty_port);
+-}
+-
+ static void nds_poll_keys(struct work_struct *work)
+ {
+ 	u16 keys = ~readw_relaxed(NDS_KEYINPUT) & NDS_KEYS;
+@@ -220,8 +138,8 @@ static void nds_poll_keys(struct work_struct *work)
+ 		nds_touch_keyboard_poll(terminal_active, &extra_keys);
+ 
+ 	nds_report_gamepad(keys | (extra_keys << 10));
+-	if (terminal_active)
+-		nds_poll_terminal(keys, touch);
++	if (touch && tty_insert_flip_char(&nds_tty_port, touch, TTY_NORMAL))
++		tty_flip_buffer_push(&nds_tty_port);
+ 	schedule_delayed_work(&nds_key_work, max(1UL, msecs_to_jiffies(20)));
+ }
+ 
+diff --git a/fs/proc/Makefile b/fs/proc/Makefile
+index 27e2b26..2b91c16 100644
+--- a/fs/proc/Makefile
++++ b/fs/proc/Makefile
+@@ -36,3 +36,5 @@ proc-$(CONFIG_PROC_VMCORE)	+= vmcore.o
+ proc-$(CONFIG_PRINTK)	+= kmsg.o
+ proc-$(CONFIG_PROC_PAGE_MONITOR)	+= page.o
+ proc-$(CONFIG_BOOT_CONFIG)	+= bootconfig.o
++
++CFLAGS_array.o += -Os
+diff --git a/kernel/sched/Makefile b/kernel/sched/Makefile
+index b1f1a36..aee1901 100644
+--- a/kernel/sched/Makefile
++++ b/kernel/sched/Makefile
+@@ -40,3 +40,5 @@ obj-y += core.o
+ obj-y += fair.o
+ obj-y += build_policy.o
+ obj-y += build_utility.o
++
++CFLAGS_build_policy.o += -Os
+diff --git a/mm/page_alloc.c b/mm/page_alloc.c
+index 8714425..977ff99 100644
+--- a/mm/page_alloc.c
++++ b/mm/page_alloc.c
+@@ -6774,7 +6774,7 @@ void calculate_min_free_kbytes(void)
+ 	new_min_free_kbytes = int_sqrt(lowmem_kbytes * 16);
+ 
+ 	if (new_min_free_kbytes > user_min_free_kbytes)
+-		min_free_kbytes = clamp(new_min_free_kbytes, 128, 262144);
++		min_free_kbytes = IS_ENABLED(CONFIG_ARCH_NDS) ? 48 : clamp(new_min_free_kbytes, 128, 262144);
+ 	else
+ 		pr_warn_ratelimited("min_free_kbytes is not updated to %d because user defined value %d is preferred\n",
+ 				    new_min_free_kbytes, user_min_free_kbytes);

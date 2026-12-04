@@ -86,3 +86,6 @@ dir /mnt/sd 0755 0 0
 nod /dev/nds-sd 0600 0 0 b 240 0
 file /bin/fetch fetch 0755 0 0
 slink /bin/chmod busybox 0777 0 0
+file /bin/dspkg dspkg 0755 0 0
+nod /dev/fb0 0600 0 0 c 29 0
+file /bin/gui gui 0755 0 0
