@@ -7,7 +7,7 @@ quick warning : the source code can take while sometime before i can update it s
 
 HUGE HUGE THANKS TO ACTION RETRO FOR NUGGET-LINUX the kernel he made is so tiny and good it can run on basically anything after some work so go star nugget-linux https://github.com/ActionRetro/nugget-linux
 
-For now no package manager but i am working on one easy to control.
+DSLinux-LITE 1.2.0 includes `dspkg` for packages stored on your SD card.
 
 HOW TO INSTALL :
 1) download the latest nds
@@ -26,5 +26,6 @@ The ROM creates `/linux/DS` and `/linux/Packages` on a writable DLDI-compatible 
 What can you do ? :
 You can use a normal linux kernel as a normal os on the ds , a graphical interface will be added after the package manager.
 
-How to create a package for dslinux:
-REFER TO THE BUILDING INSTRUCTIONS
+## Make your own package
+
+See [Making a DSLinux-LITE package](PACKAGES.md) for a working example, the archive format, and troubleshooting.
