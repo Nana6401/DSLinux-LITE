@@ -3,6 +3,8 @@ Linux 7.3.5 on a original DS without the need of ram extension ! (just 4mb btw !
 
 This port of linux was created thanks to nugget-linux and dslinux source code . (and also ai srry)
 
+quick warning : the source code can take while sometime before i can update it so some new features that requires user input (ex : custom pacakges) can take a while before being possible
+
 HUGE HUGE THANKS TO ACTION RETRO FOR NUGGET-LINUX the kernel he made is so tiny and good it can run on basically anything after some work so go star nugget-linux https://github.com/ActionRetro/nugget-linux
 
 For now no package manager but i am working on one easy to control.
