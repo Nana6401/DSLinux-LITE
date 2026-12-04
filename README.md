@@ -9,6 +9,8 @@ HUGE HUGE THANKS TO ACTION RETRO FOR NUGGET-LINUX the kernel he made is so tiny 
 
 DSLinux-LITE 1.2.0 includes `dspkg` for packages stored on your SD card.
 
+to run any bash script or other please use the exec command
+
 HOW TO INSTALL :
 1) download the latest nds
 2) Copy the nds file to the root of your r4 sd card
