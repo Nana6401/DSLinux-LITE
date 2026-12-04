@@ -39,4 +39,4 @@ Verified pacakges can be download from https://github.com/Nana6401/DSLinux-LITE/
 ## HOW TO RUN SPECIAL PACKAGES
 Some packages require special commands to run . Here they are :
 1) Micropython
-to run micropython use the command "exec ./bin/python " and a filename if wanting to use a .py file
+to run micropython extract the micropython zip to the root of your sdcard (the linux folder), use the command "dspkg install micropython" and "exec ./bin/python " and a filename if wanting to use a .py file
